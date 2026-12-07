@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · {{ lot }}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; grid-template-columns: 1.1fr 1fr;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #191919; background: #f5f6f8; }
+  .hero { background: linear-gradient(160deg, #0f1b2d 0%, #13294a 55%, #0e3d7e 100%); color: #fff; padding: 48px;
+    display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden; }
+  .hero::after { content: ""; position: absolute; inset: auto -120px -160px auto; width: 520px; height: 520px; border-radius: 50%;
+    border: 70px solid rgba(255,255,255,.04); }
+  .brand { display: flex; align-items: center; gap: 12px; font-weight: 650; font-size: 18px; }
+  .mark { width: 36px; height: 36px; border-radius: 9px; background: #257de0; display: grid; place-items: center; font-weight: 800; }
+  .hero h1 { font-size: 34px; line-height: 1.2; margin: 0 0 10px; font-weight: 650; max-width: 440px; }
+  .hero p { color: #b6c6dd; margin: 0; }
+  .bays { display: grid; grid-template-columns: repeat(10, 22px); gap: 6px; margin-top: 28px; }
+  .bays i { height: 34px; border-radius: 4px; border: 2px solid rgba(255,255,255,.25); }
+  .bays i.o { background: rgba(236,70,71,.55); border-color: rgba(236,70,71,.8); }
+  .bays i.f { border-color: rgba(10,172,35,.9); }
+  .foot { color: #7f93b0; font-size: 12px; }
+  .panel { display: grid; place-items: center; padding: 32px; }
+  form { width: 100%; max-width: 360px; }
+  form h2 { margin: 0 0 4px; font-size: 22px; }
+  form .sub { color: #666; margin: 0 0 28px; font-size: 14px; }
+  label { display: block; font-size: 13px; font-weight: 550; margin-bottom: 6px; color: #333; }
+  input[type=text], input[type=password] { width: 100%; padding: 11px 12px; border: 1px solid #d5d8de; border-radius: 8px;
+    font: inherit; margin-bottom: 18px; background: #fff; }
+  input:focus { outline: 2px solid #257de0; outline-offset: 0; border-color: #257de0; }
+  .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; font-size: 13px; color: #555; }
+  .row label { display: flex; gap: 8px; align-items: center; margin: 0; font-weight: 400; }
+  button { width: 100%; padding: 11px; border: 0; border-radius: 8px; background: #257de0; color: #fff; font: inherit;
+    font-weight: 600; cursor: pointer; }
+  button:hover { background: #1b64be; }
+  .err { background: #fdecec; color: #a32020; border: 1px solid #f5c2c2; padding: 10px 12px; border-radius: 8px;
+    font-size: 13px; margin-bottom: 18px; }
+  @media (max-width: 860px) { body { grid-template-columns: 1fr; } .hero { display: none; } }
+</style>
+</head>
+<body>
+<section class="hero">
+  <div class="brand"><div class="mark">P</div>EcoPark Vision</div>
+  <div>
+    <h1>{{ lot }}</h1>
+    <p>Operator console</p>
+    <div class="bays" aria-hidden="true">
+      <i class="o"></i><i class="o"></i><i class="f"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="f"></i><i class="o"></i><i class="f"></i><i class="o"></i>
+    </div>
+  </div>
+  <div class="foot">&copy; EcoPark Vision</div>
+</section>
+<section class="panel">
+  <form method="post" autocomplete="on">
+    <h2>Sign in</h2>
+    <p class="sub">Use your operator account.</p>
+    {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
+    <label for="u">Username</label>
+    <input id="u" name="username" type="text" autocomplete="username" required autofocus>
+    <label for="p">Password</label>
+    <input id="p" name="password" type="password" autocomplete="current-password" required>
+    <div class="row"><label><input type="checkbox" name="remember" value="1"> Keep me signed in</label></div>
+    <button type="submit">Sign in</button>
+  </form>
+</section>
+</body>
+</html>

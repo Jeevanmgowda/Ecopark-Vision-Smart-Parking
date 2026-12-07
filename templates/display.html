@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EcoPark - Entry Display</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: grid; place-items: center; font-family: "Consolas", "Courier New", monospace; }
+  .sign { width: 92vw; padding: 4vh 2vw; border: 6px solid #1a1a1a; border-radius: 18px; background:
+    radial-gradient(circle, #0a0a0a 1px, #000 1.5px) 0 0 / 7px 7px; text-align: center; }
+  .title { color: #9c9c9c; font-size: 3vw; letter-spacing: .4em; }
+  .l1 { font-size: 11vw; font-weight: 700; color: #39ff5a; text-shadow: 0 0 22px rgba(57,255,90,.7); letter-spacing: .05em; }
+  .l2 { font-size: 5vw; color: #ffcf3a; text-shadow: 0 0 16px rgba(255,207,58,.6); min-height: 6vw; }
+  .full .l1, .full .l2 { color: #ff4040; text-shadow: 0 0 22px rgba(255,64,64,.7); }
+  .low .l1 { color: #ffcf3a; text-shadow: 0 0 22px rgba(255,207,58,.7); }
+  .foot { color: #555; font-size: 1.6vw; margin-top: 2vh; }
+</style>
+</head>
+<body>
+<div class="sign" id="sign">
+  <div class="title">PARKING</div>
+  <div class="l1" id="l1">----</div>
+  <div class="l2" id="l2"></div>
+  <div class="foot" id="foot">EcoPark Vision · switch off your engine while you wait</div>
+</div>
+<script>
+  const es = new EventSource("/sign_events");
+  es.onmessage = e => {
+    const s = JSON.parse(e.data);
+    if (!s.sign) return;
+    document.getElementById("l1").textContent = s.sign.line1;
+    document.getElementById("l2").textContent = s.sign.line2;
+    document.getElementById("sign").className = "sign " + s.sign.status;
+  };
+</script>
+</body>
+</html>

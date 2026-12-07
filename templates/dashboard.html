@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ lot.name }} · EcoPark Vision</title>
+<link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-6"/></symbol>
+  <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-9 6-14 15-14 0 9-5 15-14 15"/><path d="M5 19l8-8"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+</svg>
+
+<aside class="sidebar">
+  <div class="sb-brand"><div class="mark">P</div><div><b>EcoPark</b><span>Vision</span></div></div>
+  <div class="sb-site"><span class="sb-label">Site</span><b>{{ lot.name }}</b><span>{{ lot.site.code }} · {{ lot.site.address }}</span></div>
+  <nav class="sb-nav">
+    <a href="#overview" data-page="overview"><svg><use href="#i-grid"/></svg>Overview</a>
+    <a href="#live" data-page="live"><svg><use href="#i-cam"/></svg>Live view</a>
+    <a href="#analytics" data-page="analytics"><svg><use href="#i-chart"/></svg>Analytics</a>
+    <a href="#sustainability" data-page="sustainability"><svg><use href="#i-leaf"/></svg>Sustainability</a>
+    <a href="#models" data-page="models"><svg><use href="#i-cpu"/></svg>Detection models</a>
+    <a href="#settings" data-page="settings"><svg><use href="#i-cog"/></svg>Settings</a>
+  </nav>
+  <div class="sb-user">
+    <div class="avatar">{{ user.name[:1] | upper }}</div>
+    <div class="who"><b>{{ user.name }}</b><span>{{ user.role | capitalize }} · {{ user.username }}</span></div>
+    <a href="/logout" class="icon-btn" title="Sign out" aria-label="Sign out"><svg><use href="#i-out"/></svg></a>
+  </div>
+</aside>
+
+<div class="main">
+  <header class="topbar">
+    <div>
+      <h1 id="pageTitle">Overview</h1>
+      <span class="crumb" id="srcName">—</span>
+    </div>
+    <div class="top-right">
+      <span class="live-pill" id="livePill"><i class="dot"></i><span id="liveText">Connecting</span></span>
+      <span class="clock" id="clock">—</span>
+    </div>
+  </header>
+  <div id="initBanner" class="banner hidden"></div>
+
+  <!-- ===================================================== OVERVIEW -->
+  <section class="page" id="page-overview">
+    <div class="kpis">
+      <div class="card kpi">
+        <span class="k-label">Available bays</span>
+        <span class="k-value"><span id="kFree">—</span><small id="kTotal"></small></span>
+        <div class="meter"><div id="kMeter"></div></div>
+      </div>
+      <div class="card kpi"><span class="k-label">Occupancy</span><span class="k-value" id="kOcc">—</span><span class="k-sub" id="kOccSub"></span></div>
+      <div class="card kpi"><span class="k-label">Revenue today</span><span class="k-value" id="kRev">—</span><span class="k-sub" id="kRevSub"></span></div>
+      <div class="card kpi"><span class="k-label">Vehicles today</span><span class="k-value" id="kVeh">—</span><span class="k-sub" id="kVehSub"></span></div>
+      <div class="card kpi"><span class="k-label">Avg. stay</span><span class="k-value" id="kStay">—</span><span class="k-sub" id="kStaySub"></span></div>
+      <div class="card kpi"><span class="k-label">CO&#8322; avoided</span><span class="k-value" id="kCo2">—</span><span class="k-sub" id="kCo2Sub"></span></div>
+    </div>
+
+    <div class="grid g-2-1">
+      <div class="card">
+        <div class="card-head"><h2>Entrance camera</h2><a href="#live" class="link">Open live view <svg><use href="#i-ext"/></svg></a></div>
+        <div class="feed"><img data-feed alt="Live annotated camera feed"></div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <div class="card-head"><h2>Entry sign</h2><a href="/display" target="_blank" class="link">Full screen <svg><use href="#i-ext"/></svg></a></div>
+          <div class="led" data-led><div class="led-1">----</div><div class="led-2"></div></div>
+        </div>
+        <div class="card grow">
+          <div class="card-head"><h2>Alerts</h2><span class="badge" id="alertCount">0</span></div>
+          <ul class="alerts" id="alerts"></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid g-2-1">
+      <div class="card">
+        <div class="card-head"><h2>Occupancy</h2><div class="seg-legend"><span><i class="ln s1"></i>Actual</span><span><i class="ln s1 dash"></i>Forecast +30 min</span></div></div>
+        <div class="chart" id="chOccOv"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Bays</h2><span class="muted" id="bayLegend"></span></div>
+        <div class="baymap compact" id="baymapOv"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Recent activity</h2><a href="/api/export/events.csv" class="btn btn-sm btn-ghost"><svg><use href="#i-dl"/></svg>Export</a></div>
+      <div class="table-wrap short"><table class="tbl"><thead><tr><th>Time</th><th>Event</th><th>Bay</th><th>Details</th></tr></thead><tbody id="events"></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- ===================================================== LIVE -->
+  <section class="page hidden" id="page-live">
+    <div class="grid g-live">
+      <div class="card">
+        <div class="card-head">
+          <h2>{{ lot.site.camera }}</h2>
+          <div class="chips"><span class="chip" id="layoutChip"></span><span class="chip" id="fpsChip"></span><span class="chip" id="methodChip"></span></div>
+        </div>
+        <div class="feed big"><img data-feed alt="Live annotated camera feed"></div>
+        <div class="legend-row">
+          <span><i class="sw free"></i>Free</span><span><i class="sw occ"></i>Occupied</span><span><i class="sw rec"></i>Next assigned</span>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <div class="card-head"><h2>Entry sign</h2></div>
+          <div class="led" data-led><div class="led-1">----</div><div class="led-2"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Video source</h2></div>
+          <div class="seg-group" role="tablist">
+            <button class="seg" data-src="sim">Demo</button>
+            <button class="seg" data-src="video">Recording</button>
+            <button class="seg" data-src="dataset">Dataset</button>
+            <button class="seg" data-src="webcam">Camera</button>
+          </div>
+          <div id="srcVideo" class="src-opts hidden">
+            <select id="videoSelect" aria-label="Recording"></select>
+            <div class="row"><button class="btn" id="playVideo">Play</button>
+              <label class="btn btn-ghost">Upload&hellip;<input type="file" id="videoFile" accept="video/*" hidden></label></div>
+            <input type="text" id="streamUrl" placeholder="rtsp://… or http://…" aria-label="Stream URL">
+            <button class="btn btn-ghost" id="playUrl">Connect stream</button>
+            <div class="progress hidden" id="uploadProg"><div></div></div>
+          </div>
+          <div id="srcDataset" class="src-opts hidden">
+            <select id="lotSelect" aria-label="Dataset lot"></select>
+            <button class="btn" id="playDataset">Start replay</button>
+          </div>
+          <div id="srcWebcam" class="src-opts hidden">
+            <input type="number" id="camIndex" value="0" min="0" max="9" aria-label="Camera index">
+            <button class="btn" id="playWebcam">Connect</button>
+          </div>
+          <p class="msg" id="srcMsg"></p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Detection</h2></div>
+          <label class="field">Model
+            <select id="method">
+              <option value="ensemble">Ensemble</option>
+              <option value="cnn">CNN</option>
+              <option value="hog_svm">HOG + SVM</option>
+              <option value="threshold">Pixel threshold</option>
+            </select>
+          </label>
+          <label class="field">Threshold sensitivity <output id="sensOut">1.00</output>
+            <input type="range" id="sens" min="0.4" max="2.5" step="0.05" value="1"></label>
+          <div class="row">
+            <button class="btn btn-ghost" id="hough">Auto-calibrate bays</button>
+            <button class="btn btn-ghost" id="openEditor">Edit bays</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Bay status</h2><span class="muted" id="bayCount"></span></div>
+      <div class="baymap" id="baymap"></div>
+    </div>
+  </section>
+
+  <!-- ===================================================== ANALYTICS -->
+  <section class="page hidden" id="page-analytics">
+    <div class="grid g-2">
+      <div class="card">
+        <div class="card-head"><h2>Occupancy &amp; forecast</h2><div class="seg-legend"><span><i class="ln s1"></i>Actual</span><span><i class="ln s1 dash"></i>Forecast +30 min</span></div></div>
+        <div class="chart" id="chOcc"></div>
+        <div class="fc-row" id="fcRow"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Revenue today</h2><span class="muted" id="revTotal"></span></div>
+        <div class="chart" id="chRev"></div>
+        <div class="stats-row" id="bizStats"></div>
+      </div>
+    </div>
+    <div class="grid g-2">
+      <div class="card">
+        <div class="card-head"><h2>Completed sessions</h2><a href="/api/export/savings.csv" class="btn btn-sm btn-ghost"><svg><use href="#i-dl"/></svg>Export</a></div>
+        <div class="table-wrap short"><table class="tbl"><thead><tr><th>Bay</th><th class="num">Duration</th><th class="num">Fee</th></tr></thead><tbody id="sessions"></tbody></table></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Detection accuracy</h2><span class="muted">this session</span></div>
+        <div id="chMethods" class="hbars"></div>
+        <div class="cm-wrap"><div id="cm" class="cm"></div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Reports</h2></div>
+      <div class="row">
+        <a class="btn btn-ghost" href="/api/export/snapshots.csv"><svg><use href="#i-dl"/></svg>Occupancy log</a>
+        <a class="btn btn-ghost" href="/api/export/events.csv"><svg><use href="#i-dl"/></svg>Entry / exit events</a>
+        <a class="btn btn-ghost" href="/api/export/savings.csv"><svg><use href="#i-dl"/></svg>Emissions savings</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================== SUSTAINABILITY -->
+  <section class="page hidden" id="page-sustainability">
+    <div class="kpis k3">
+      <div class="card kpi"><span class="k-label">CO&#8322; avoided</span><span class="k-value" id="sCo2">—</span><span class="k-sub" id="sCo2Sub"></span></div>
+      <div class="card kpi"><span class="k-label">Idling avoided</span><span class="k-value" id="sMin">—</span><span class="k-sub" id="sMinSub"></span></div>
+      <div class="card kpi"><span class="k-label">Fuel saved</span><span class="k-value" id="sFuel">—</span><span class="k-sub" id="sFuelSub"></span></div>
+    </div>
+    <div class="grid g-2-1">
+      <div class="card">
+        <div class="card-head"><h2>CO&#8322; from bay searching</h2><div class="seg-legend"><span><i class="ln s2"></i>Without guidance</span><span><i class="ln s3"></i>With guidance</span></div></div>
+        <div class="chart" id="chCo2"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Basis</h2><span class="tags"><span class="tag">SDG 11</span><span class="tag">SDG 13</span></span></div>
+        <table class="tbl kv" id="assump"></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================== MODELS -->
+  <section class="page hidden" id="page-models">
+    <div class="card">
+      <div class="card-head">
+        <h2>Test results <span class="muted" id="dsSummary"></span></h2>
+        <div class="row nomb">
+          <button class="btn btn-ghost" id="reloadModels">Reload</button>
+          <button class="btn" id="retrain">Retrain</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="tbl" id="modelTable"></table></div>
+      <pre class="log hidden" id="trainLog"></pre>
+    </div>
+    <div class="grid g-2">
+      <div class="card"><div class="card-head"><h2>By site / camera</h2></div><div id="chGroups" class="hbars"></div></div>
+      <div class="card"><div class="card-head"><h2>By weather / light</h2></div><div id="chWeather" class="hbars"></div></div>
+    </div>
+  </section>
+
+  <!-- ===================================================== SETTINGS -->
+  <section class="page hidden" id="page-settings">
+    <div class="grid g-3">
+      <div class="card">
+        <div class="card-head"><h2>Tariff</h2></div>
+        <form id="tariffForm" class="form">
+          <label class="field"><span>First hour (<span data-cur></span>)</span><input type="number" min="0" step="1" name="first_hour"></label>
+          <label class="field"><span>Each additional hour (<span data-cur></span>)</span><input type="number" min="0" step="1" name="per_additional_hour"></label>
+          <label class="field"><span>Daily maximum (<span data-cur></span>)</span><input type="number" min="0" step="1" name="daily_max"></label>
+          <label class="field">Grace period (min)<input type="number" min="0" step="1" name="grace_minutes"></label>
+          <button class="btn" type="submit">Save tariff</button>
+          <p class="msg" id="tariffMsg"></p>
+        </form>
+      </div>
+      <div class="card" id="simCard">
+        <div class="card-head"><h2>Demo simulation</h2><span class="muted" id="simClock"></span></div>
+        <label class="field">Traffic demand <output id="arrOut">1.0×</output><input type="range" id="arr" min="0.2" max="3" step="0.1" value="1"></label>
+        <label class="field">Time speed <output id="spdOut">30 s/frame</output><input type="range" id="spd" min="5" max="120" step="5" value="30"></label>
+        <label class="field">Lighting <output id="hourOut">Auto</output><input type="range" id="hour" min="-1" max="23.5" step="0.5" value="-1"></label>
+        <div class="row"><button class="btn" id="pause">Pause</button><button class="btn btn-ghost" id="reset">Reset</button></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Account</h2></div>
+        <form id="pwForm" class="form">
+          <label class="field">Current password<input type="password" name="current" autocomplete="current-password" required></label>
+          <label class="field">New password<input type="password" name="new" autocomplete="new-password" minlength="8" required></label>
+          <label class="field">Confirm new password<input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+          <button class="btn" type="submit">Update password</button>
+          <p class="msg" id="pwMsg"></p>
+        </form>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- ===================================================== BAY EDITOR -->
+<div class="modal hidden" id="editor" role="dialog" aria-modal="true" aria-labelledby="edTitle">
+  <div class="modal-card">
+    <div class="card-head"><h2 id="edTitle">Edit bays</h2><button class="btn btn-ghost" id="edClose">Close</button></div>
+    <div class="ed-tools">
+      <button class="btn btn-ghost" id="edAuto">Auto-detect</button>
+      <button class="btn btn-ghost" id="edEntrance">Set entrance</button>
+      <button class="btn btn-ghost" id="edUndo">Undo</button>
+      <button class="btn btn-ghost" id="edClear">Clear</button>
+      <button class="btn" id="edSave">Save</button>
+      <span class="muted" id="edInfo">Click 4 corners per bay</span>
+    </div>
+    <div class="ed-canvas-wrap"><canvas id="edCanvas"></canvas></div>
+  </div>
+</div>
+
+<div id="tooltip" class="tooltip hidden" role="tooltip"></div>
+<script src="/static/charts.js"></script>
+<script src="/static/dashboard.js"></script>
+</body>
+</html>
