@@ -1,0 +1,163 @@
+{
+ "created": "2026-12-07 20:25:26",
+ "dataset": {
+  "total": 112239,
+  "occupied": 58107,
+  "free": 54132,
+  "groups": {
+   "CNR-EXT-camera1": 6000,
+   "CNR-EXT-camera2": 4095,
+   "CNR-EXT-camera3": 6000,
+   "CNR-EXT-camera4": 6000,
+   "CNR-EXT-camera5": 6000,
+   "CNR-EXT-camera6": 6000,
+   "CNR-EXT-camera7": 6000,
+   "CNR-EXT-camera8": 6000,
+   "CNR-EXT-camera9": 6000,
+   "CNRPark-A": 5550,
+   "CNRPark-B": 4632,
+   "PUCPR": 6000,
+   "SIM": 8000,
+   "UFPR04": 6000,
+   "UFPR05": 6000,
+   "VID-cam1_overhead_sunny": 2965,
+   "VID-cam2_left_overcast": 2461,
+   "VID-cam3_right_rain": 2677,
+   "VID-cam4_oblique_dusk_night": 2881,
+   "VID-cam5_rotated_morning_fog": 2948,
+   "VID-cam6_overhead_night_rain": 2433,
+   "VID-cam7_oblique_midday_glare": 2716,
+   "VID-cam8_right_peak_traffic": 1881,
+   "VID-sample_parking_lot": 3000
+  },
+  "train": 104639,
+  "test": 7600,
+  "test_groups": [
+   "SIM",
+   "UFPR05"
+  ]
+ },
+ "models": {
+  "threshold": {
+   "accuracy": 0.8035526315789474,
+   "precision": 0.7337177023275678,
+   "recall": 0.933188484519283,
+   "f1": 0.8215182307232517,
+   "confusion": [
+    [
+     2671,
+     1247
+    ],
+    [
+     246,
+     3436
+    ]
+   ],
+   "n": 7600,
+   "per_group": {
+    "SIM": 0.890625,
+    "UFPR05": 0.7803333333333333
+   },
+   "per_weather": {
+    "cloudy": 0.8134020618556701,
+    "day": 0.9356376638855781,
+    "dusk": 0.7713004484304933,
+    "night": 0.8698884758364313,
+    "rainy": 0.8911174785100286,
+    "sunny": 0.7526273241713823
+   },
+   "tuned_threshold": 0.31281512605042017
+  },
+  "hog_svm": {
+   "accuracy": 0.7871052631578948,
+   "precision": 0.7072289156626506,
+   "recall": 0.9565453557848995,
+   "f1": 0.8132071115215885,
+   "confusion": [
+    [
+     2460,
+     1458
+    ],
+    [
+     160,
+     3522
+    ]
+   ],
+   "n": 7600,
+   "per_group": {
+    "SIM": 0.981875,
+    "UFPR05": 0.7351666666666666
+   },
+   "per_weather": {
+    "cloudy": 0.7644329896907216,
+    "day": 1.0,
+    "dusk": 0.9820627802690582,
+    "night": 0.9535315985130112,
+    "rainy": 0.8452722063037249,
+    "sunny": 0.7095122608461332
+   },
+   "train_seconds": 105.9,
+   "ms_per_slot": 1.519
+  },
+  "cnn": {
+   "accuracy": 0.9331578947368421,
+   "precision": 0.8798468166586884,
+   "recall": 0.9983704508419338,
+   "f1": 0.9353689567430026,
+   "confusion": [
+    [
+     3416,
+     502
+    ],
+    [
+     6,
+     3676
+    ]
+   ],
+   "n": 7600,
+   "per_group": {
+    "SIM": 1.0,
+    "UFPR05": 0.9153333333333333
+   },
+   "per_weather": {
+    "cloudy": 0.9438144329896907,
+    "day": 1.0,
+    "dusk": 1.0,
+    "night": 1.0,
+    "rainy": 0.9598853868194842,
+    "sunny": 0.8962543788736189
+   },
+   "train_seconds": 1655.4,
+   "ms_per_slot": 0.304
+  },
+  "ensemble": {
+   "accuracy": 0.929078947368421,
+   "precision": 0.8733665953908292,
+   "recall": 0.9983704508419338,
+   "f1": 0.9316943353187175,
+   "confusion": [
+    [
+     3385,
+     533
+    ],
+    [
+     6,
+     3676
+    ]
+   ],
+   "n": 7600,
+   "per_group": {
+    "SIM": 1.0,
+    "UFPR05": 0.9101666666666667
+   },
+   "per_weather": {
+    "cloudy": 0.9391752577319588,
+    "day": 1.0,
+    "dusk": 1.0,
+    "night": 1.0,
+    "rainy": 0.9541547277936963,
+    "sunny": 0.8908649959579629
+   }
+  }
+ }
+}
