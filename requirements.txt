@@ -1,0 +1,12 @@
+opencv-python>=4.10
+numpy>=1.26
+flask>=3.0
+scikit-learn>=1.5
+scikit-image>=0.24
+joblib>=1.4
+tqdm>=4.66
+requests>=2.32
+pytest>=8.0
+# Optional (Model B - tiny CNN). Install with:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   pip install onnx

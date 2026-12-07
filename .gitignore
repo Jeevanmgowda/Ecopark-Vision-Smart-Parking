@@ -1,0 +1,11 @@
+config/users.json
+config/secret.key
+config/initial_admin_password.txt
+.venv/
+data/
+__pycache__/
+backend/.env
+backend/initial_owner_password.txt
+frontend/node_modules
+frontend/dist
+frontend/.env.local

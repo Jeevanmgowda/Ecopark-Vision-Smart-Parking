@@ -1,0 +1,75 @@
+{
+  "name": "City Centre Car Park",
+  "frame": {
+    "width": 960,
+    "height": 540
+  },
+  "entrance": {
+    "x": 20,
+    "y": 270,
+    "label": "ENTRY"
+  },
+  "layout": {
+    "rows": [
+      {
+        "name": "A",
+        "y_top": 50,
+        "y_bottom": 200
+      },
+      {
+        "name": "B",
+        "y_top": 340,
+        "y_bottom": 490
+      }
+    ],
+    "slots_per_row": 10,
+    "x_start": 100,
+    "slot_width": 80
+  },
+  "detector": {
+    "roi_margin": 0.12,
+    "adaptive_block": 25,
+    "adaptive_c": 5,
+    "fg_threshold": 0.11,
+    "debounce_frames": 3
+  },
+  "ensemble_weights": {
+    "threshold": 0.1,
+    "hog_svm": 0.1,
+    "cnn": 0.8
+  },
+  "simulation": {
+    "seconds_per_frame": 30,
+    "start_hour": 6.0,
+    "mean_stay_minutes": 90,
+    "peak_arrivals_per_hour": 13,
+    "fps": 8
+  },
+  "emissions": {
+    "_sources": "Idle/crawl fuel: US DOE AFDC idling fact sheet (0.6-1.9 L/h for passenger cars); CO2 factors: IPCC 2006 / US EPA (2.31 kg/L petrol, 2.68 kg/L diesel); search-time model after Shoup (2006) 'Cruising for parking' Transport Policy 13(6).",
+    "base_search_seconds": 45,
+    "max_search_seconds": 900,
+    "guided_speed_mps": 3.0,
+    "metres_per_pixel": 0.06,
+    "crawl_fuel_lph": 1.5,
+    "petrol_share": 0.7,
+    "co2_kg_per_l_petrol": 2.31,
+    "co2_kg_per_l_diesel": 2.68,
+    "fuel_price_per_l": 103.0,
+    "currency": "INR",
+    "wrong_guidance_penalty_seconds": 60,
+    "tree_kg_co2_per_year": 21.0
+  },
+  "site": {
+    "code": "CCP-01",
+    "address": "Level G, City Centre",
+    "camera": "CAM-01 Entrance overview"
+  },
+  "tariff": {
+    "currency_symbol": "₹",
+    "grace_minutes": 10,
+    "first_hour": 40,
+    "per_additional_hour": 30,
+    "daily_max": 300
+  }
+}

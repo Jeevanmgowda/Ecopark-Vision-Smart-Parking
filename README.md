@@ -1,0 +1,161 @@
+# EcoPark Vision: Computer Vision Empty Parking Slot Detection & Emissions Minimizer
+
+**EVS Project #38**  ·  PO2, PO3, PO5, PO10  ·  **SDG 11** (Sustainable Cities) · **SDG 13** (Climate Action)
+
+A stationary camera watches a parking bay, and a Raspberry Pi (or any PC) runs a
+local image-processing pipeline to find the **empty slots**. The result goes to an
+**electronic entry display**, so drivers drive straight to a free bay instead of
+idling around the lot looking for one. A live web dashboard shows the detections,
+AI forecasts, and the **fuel and CO₂ saved**.
+
+```
+ Camera / Video / Simulation / PKLot replay
+            │
+            ▼
+ ┌──────────── Slot layout ────────────┐   config, Hough-transform auto-calibration, or slot editor
+ │  perspective-crop each bay (64×64)  │
+ └─────────────────┬───────────────────┘
+                   ▼
+ Pixel-intensity thresholding ─┐
+ AI Model A: HOG + SVM ────────┼─► weighted ensemble ─► N-frame debounce ─► free / occupied
+ AI Model B: CNN (ONNX) ───────┘
+                   │
+   ┌───────────────┼──────────────────────┬──────────────────────┐
+   ▼               ▼                      ▼                      ▼
+ Entry LED sign   Guidance: nearest       Emissions model:        AI occupancy forecast
+ "12 FREE →B4"    free bay to entrance    search time vs. CO₂     (+15/30/60 min)
+                   │
+                   ▼
+ Supabase Postgres (snapshots, events, sessions, savings, layouts, tariff, model runs; RLS + Realtime)
+                   │
+ FastAPI (REST + WebSocket + MJPEG) ─► React dashboard (Supabase Auth) · public entry display · CSV reports
+```
+
+## Architecture
+
+| Layer | Tech | Folder |
+|---|---|---|
+| Database + Auth | **Supabase**: Postgres with row-level security, Auth (email/password), Realtime | migration applied to project `rhtsrqnteawlxbvuythh` |
+| Backend | **FastAPI**: CV engine thread, REST API, `/ws/state` WebSocket, MJPEG stream, batched Supabase writer | `backend/`, `ecopark/` |
+| Frontend | **React + Vite + TypeScript**: owner dashboard, Supabase-js for auth and stored data, live state over WebSocket | `frontend/` |
+
+Tables: `sites`, `site_members` (owner / staff), `profiles`, `camera_layouts`, `occupancy_snapshots`,
+`parking_events`, `parking_sessions`, `emission_savings`, `model_runs`. Every table has RLS: members read only
+their own site's rows, only owners can change the tariff, and only the backend (secret key) writes data.
+
+## Quick start
+
+```powershell
+# 1. Python backend
+python -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt -r backend\requirements.txt
+.\.venv\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cpu   # optional: CNN training
+# 2. Paste the Supabase *secret* key into backend\.env  (Dashboard > Project Settings > API Keys)
+# 3. Create the owner login (password is saved to backend\initial_owner_password.txt if you leave it blank)
+.\.venv\Scripts\python -m backend.manage create-user owner@yourlot.com --name "Lot Owner" --role owner
+# 4. Run the API (port 8010) and the web app (port 5173)
+.\.venv\Scripts\python -m uvicorn backend.main:app --port 8010
+cd frontend; npm install; npm run dev
+```
+
+Open **http://localhost:5173/** and sign in. The entry sign at **/display** is public.
+For production, run `npm run build` in `frontend/`; FastAPI then serves `frontend/dist` itself on port 8010.
+
+* Staff accounts: `python -m backend.manage create-user staff@yourlot.com --role staff` (read-only console).
+* Push training results to the Models page: `python -m backend.manage push-metrics`.
+* If `SUPABASE_SECRET_KEY` is empty the backend still runs and logs to local SQLite (`data/ecopark.db`).
+* In the Supabase dashboard, turn off **Authentication > Sign In / Providers > Allow new users to sign up**, so that
+  only accounts you create can sign in. Access needs a `site_members` row in any case.
+* `python app.py` still starts the original single-file Flask console with local accounts. Use it for offline Raspberry Pi kiosks.
+
+On the first run the app trains the AI models on simulated data, which takes about 1 to 3 minutes.
+
+## Three input modes
+
+| Mode | What it is | Ground truth for live accuracy |
+|---|---|---|
+| **Simulation** | A synthetic overhead CCTV view with a day/night cycle, shadows, noise, dark cars, and Poisson arrivals that follow a daily demand curve. You can change demand, time speed and lighting. | ✔ exact |
+| **Video** | Upload MP4/AVI/MOV in the dashboard, or connect an RTSP/HTTP stream or a webcam. Bays come from Hough auto-calibration or the slot editor (click 4 corners per bay). | ✔ for the bundled sample (`*.truth.json` sidecar) |
+| **Dataset replay** | PKLot lot images replayed as a video stream, with bays and occupancy taken from the XML annotations. | ✔ real-world labels |
+
+A demo video from an angled camera is included: `uploads/sample_parking_lot.mp4`. To regenerate it, run `python tools/make_sample_video.py`.
+
+## Training on real datasets
+
+```powershell
+python datasets/download.py                       # lists datasets and sizes; downloads nothing
+python datasets/download.py cnrpark cnrpark-ext cnr-splits --yes  # about 515 MB
+python datasets/download.py pklot --yes --pklot-max-mb 1500        # streams part of the 4.9 GB archive
+python datasets/prepare.py --per-group 8000       # -> data/patches.npz
+python train.py --epochs 8                        # -> models/*.joblib, models/cnn.onnx, reports/metrics.json
+```
+
+* **PKLot**: de Almeida et al., *Expert Systems with Applications* 42(11), 2015. 12,416 images from 3 lots (PUCPR, UFPR04, UFPR05) in sunny, cloudy and rainy weather. CC BY 4.0.
+* **CNRPark+EXT**: Amato et al., *Expert Systems with Applications* 72, 2017. About 150k patches from 9 cameras.
+* The test split **holds out an entire parking lot** (UFPR05, or CNRPark-B), which shows how well the models generalise to a camera they have never seen.
+* To keep multi-GB datasets out of a cloud-synced folder, set `ECOPARK_DATA=D:\ecopark-data` before running these scripts and the app.
+
+The **AI Models** tab in the dashboard shows accuracy, precision, recall, F1, speed, and accuracy for each lot and each weather condition from `reports/metrics.json`.
+
+## Detection methods
+
+1. **Pixel-intensity thresholding (classic)**: grayscale → Gaussian blur → adaptive Gaussian threshold → median filter → dilate → foreground-pixel ratio compared against a threshold. You can tune the sensitivity live.
+2. **Hough-transform calibration**: top-hat filter → Otsu threshold → `HoughLinesP` → find the dominant orientation, group lines into rows, then build bays from consecutive separator lines.
+3. **HOG + SVM**: 1764-D HOG plus colour histograms plus the classic features, fed to a calibrated linear SVM.
+4. **CNN**: a compact mAlexNet-style network trained in PyTorch, exported to ONNX and run with `cv2.dnn`, so the Pi does not need PyTorch.
+5. **Ensemble**: a weighted average of the probabilities (`config/lot.json → ensemble_weights`), with N-frame debouncing.
+6. **Forecasting**: gradient-boosted regressors that use time-of-day harmonics, current occupancy and its trend to predict occupancy at +15, +30 and +60 minutes.
+
+## Emissions model (`ecopark/emissions.py`)
+
+* Search time without guidance: `t = t₀ / (1 − occupancy)` with t₀ = 45 s, capped at 15 minutes (Shoup, 2006, *Cruising for parking*).
+* With guidance: drive time from the entrance to the recommended bay at 3 m/s. If the detector made a mistake, a 60 s re-search penalty is added, so detection accuracy directly affects the emissions saved.
+* When the lot is full, the sign says **LOT FULL**, so the car never enters. A full futile search is avoided.
+* Fuel while crawling is 1.5 L/h (US DOE: 0.6 to 1.9 L/h). CO₂ is 2.31 kg/L for petrol and 2.68 kg/L for diesel, with a 70/30 mix. All constants are in `config/lot.json`.
+
+## Raspberry Pi deployment
+
+```bash
+sudo apt install python3-opencv python3-picamera2
+pip install flask scikit-learn scikit-image joblib luma.led_matrix   # no torch needed: the CNN runs through cv2.dnn
+# copy models/ from your PC, then:
+python app.py --pi --host 0.0.0.0
+```
+
+`--pi` uses the Pi camera (`picamera2`) and drives a MAX7219 LED matrix over SPI (`ecopark/display.py`).
+Any HDMI screen opened at `/display` can also act as the entry sign.
+
+## Project layout
+
+```
+backend/main.py        FastAPI: REST, /ws/state WebSocket, MJPEG, public sign SSE, serves frontend/dist
+backend/supa.py        Supabase PostgREST client + batched non-blocking writer
+backend/auth.py        Supabase JWT verification + site membership / owner checks
+backend/manage.py      create-user, push-metrics (needs the secret key)
+frontend/src/          React app: pages/, components/ (SVG charts, bay editor), lib/ (auth, live, data)
+app.py                 standalone Flask console (offline / Pi kiosk mode)
+train.py               model training CLI
+ecopark/simulator.py   synthetic camera + traffic model
+ecopark/camera.py      video / webcam / RTSP / Pi camera / PKLot replay sources
+ecopark/calibrate.py   Hough-transform bay detection
+ecopark/detector.py    pixel-intensity thresholding + debouncer
+ecopark/features.py    HOG + colour features, CNN preprocessing
+ecopark/ai_model.py    SVM/CNN inference, occupancy forecaster, guidance
+ecopark/training.py    dataset loading, training, ONNX export, evaluation
+ecopark/emissions.py   cruising-for-parking emissions model
+ecopark/engine.py      real-time pipeline thread
+ecopark/storage.py     SQLite logging
+ecopark/display.py     entry sign (console / MAX7219)
+datasets/              download + prepare scripts
+templates/, static/    dashboard UI (no CDN dependencies; works offline)
+tests/                 pytest suite
+```
+
+Run the tests with `python -m pytest -q`.
+
+## Programme outcomes
+
+* **PO2 Problem analysis**: a model of cruising for parking and of the emissions it causes.
+* **PO3 Design of solutions**: a low-cost edge-AI system (Raspberry Pi + camera + LED sign).
+* **PO5 Modern tools**: OpenCV, the Hough transform, scikit-learn, PyTorch → ONNX, FastAPI, React, Supabase (Postgres, RLS, Auth, Realtime).
+* **PO10 Communication**: the live dashboard, CSV reports and the public entry display.
