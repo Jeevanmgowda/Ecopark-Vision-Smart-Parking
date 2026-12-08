@@ -98,36 +98,174 @@ def metrics(y, p, groups=None, weather=None):
     return m
 
 
-# ---------------------------------------------------------------- models
-def train_hog_svm(X, y, max_train=40000, seed=0, log=print):
+def _synthetic_aerial_patches(n=4000, seed=42):
+    """Domain-randomized top-down parking patches (coloured pavement, wheel-stops, shadows, OSD text).
+
+    Used only inside training so real/sim test sets stay uncontaminated while models learn to
+    distinguish painted/shadowed empty bays from real overhead vehicles.
+    """
     import cv2
     rng = np.random.default_rng(seed)
-    if len(X) > max_train:
-        sel = rng.choice(len(X), max_train, replace=False)
-        X, y = X[sel], y[sel]
-    # Augment 30% of training patches with cast shadows & lighting shifts so HOG+SVM resists sunny shadows
+    pavements = [
+        (85, 88, 92), (125, 128, 132), (155, 160, 165),
+        (78, 108, 185), (95, 120, 175), (115, 145, 175),
+    ]
+    car_cols = [
+        (30, 32, 36), (55, 58, 62), (175, 178, 182), (225, 228, 232),
+        (40, 40, 180), (45, 45, 140), (150, 85, 35), (80, 100, 110),
+        (50, 110, 65), (70, 90, 145), (90, 105, 120),
+    ]
+    osd_words = ["CAM01", "LOT-A", "PARK", "VIEW", "2026", "ZONE1", "AERIAL", "HD"]
+    yy, xx = np.mgrid[0:64, 0:64].astype(np.float32)
+    X, y = [], []
+    for idx in range(n):
+        lab = idx % 2
+        base = np.array(pavements[rng.integers(len(pavements))], dtype=np.float32) * rng.uniform(0.82, 1.18)
+        img = np.broadcast_to(base, (64, 64, 3)).copy()
+        low = rng.normal(0, rng.uniform(4, 10), (16, 16)).astype(np.float32)
+        img += cv2.resize(low, (64, 64), interpolation=cv2.INTER_CUBIC)[..., None]
+        img += rng.normal(0, rng.uniform(2, 5), (64, 64, 3)).astype(np.float32)
+        if rng.random() < 0.7:
+            lcol = (210, 220, 225) if rng.random() < 0.5 else (60, 190, 235)
+            t = int(rng.integers(1, 3))
+            img[:, :t] = lcol
+            img[:, 64 - t:] = lcol
+        img_u8 = np.clip(img, 0, 255).astype(np.uint8)
+        if rng.random() < 0.45:
+            txt = f"{int(rng.integers(1, 99)):04d}"
+            ty = 10 if rng.random() < 0.5 else 60
+            cv2.putText(img_u8, txt, (int(rng.integers(16, 26)), ty),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.28, (180, 210, 230), 1, cv2.LINE_AA)
+        img = img_u8.astype(np.float32)
+        if rng.random() < 0.45:
+            wx = int(rng.integers(26, 38))
+            wy = int(rng.integers(42, 54)) if rng.random() < 0.7 else int(rng.integers(10, 20))
+            cv2.rectangle(img, (wx - 4, wy - 3), (wx + 4, wy + 3), (60, 70, 80), -1)
+            cv2.rectangle(img, (wx - 3, wy - 2), (wx + 3, wy + 2), (50, 200, 240), -1)
+        if lab == 1:
+            cw, ch = int(rng.integers(32, 46)), int(rng.integers(42, 56))
+            cx, cy = 32 + int(rng.integers(-3, 4)), 32 + int(rng.integers(-3, 4))
+            x1, y1, x2, y2 = cx - cw // 2, cy - ch // 2, cx + cw // 2, cy + ch // 2
+            sx, sy = int(rng.integers(-5, 6)), int(rng.integers(-4, 5))
+            cv2.rectangle(img, (max(0, x1 + sx), max(0, y1 + sy)),
+                          (min(63, x2 + sx), min(63, y2 + sy)), tuple((base * 0.45).tolist()), -1)
+            col = np.array(car_cols[rng.integers(len(car_cols))], dtype=np.float32) * rng.uniform(0.85, 1.15)
+            cv2.rectangle(img, (x1, y1), (x2, y2), tuple(col.tolist()), -1)
+            cv2.rectangle(img, (x1 + 4, y1 + 8), (x2 - 4, y2 - 8), (28, 32, 38), -1)
+            roof = np.clip(col * rng.uniform(0.95, 1.12), 0, 255)
+            cv2.rectangle(img, (x1 + 6, y1 + 16), (x2 - 6, y2 - 14), tuple(roof.tolist()), -1)
+            if rng.random() < 0.35:
+                cv2.rectangle(img, (x1 + 8, y1 + 20), (x2 - 8, y1 + 28), (25, 28, 34), -1)
+        if rng.random() < 0.70:
+            ang = rng.uniform(0, 2 * np.pi)
+            proj = (xx - 32) * np.cos(ang) + (yy - 32) * np.sin(ang) - rng.uniform(-16, 16)
+            mask = 1.0 / (1.0 + np.exp(-proj / rng.uniform(1.0, 3.5)))
+            sh = rng.uniform(0.35, 0.68)
+            img *= (1.0 - mask[..., None] * (1.0 - sh))
+        elif rng.random() < 0.50:
+            # Curved adjacent-vehicle cast shadow across side/corner of bay
+            smask = np.zeros((64, 64), np.float32)
+            ex = int(rng.choice([-8, 72]))
+            ey = int(rng.integers(14, 50))
+            cv2.ellipse(smask, (ex, ey), (int(rng.integers(26, 46)), int(rng.integers(18, 34))),
+                        float(rng.uniform(-25, 25)), 0, 360, 1.0, -1)
+            smask = cv2.GaussianBlur(smask, (5, 5), 0)
+            img *= (1.0 - smask[..., None] * rng.uniform(0.32, 0.62))
+        img_u8 = np.clip(img, 0, 255).astype(np.uint8)
+        if rng.random() < 0.35:
+            ov = img_u8.copy()
+            word = osd_words[int(rng.integers(len(osd_words)))]
+            cv2.putText(ov, word, (int(rng.integers(0, 18)), int(rng.integers(18, 48))),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (235, 235, 235), 1, cv2.LINE_AA)
+            img_u8 = cv2.addWeighted(ov, 0.22, img_u8, 0.78, 0)
+        X.append(img_u8)
+        y.append(lab)
+    return np.stack(X), np.array(y, np.int64)
+
+
+def _balanced_group_sample(X, y, groups, max_total, rng, synthetic_cap=600, sim_cap=2400, pklot_cap=6000, aerial_cap=4000):
+    """Subsample balanced free/occupied patches per group, keeping full PKLot diversity."""
+    if groups is None:
+        idx0, idx1 = np.where(y == 0)[0], np.where(y == 1)[0]
+        per_cls = min(len(idx0), len(idx1), max_total // 2)
+        if per_cls <= 0:
+            return np.arange(len(y))
+        sel = np.concatenate([rng.choice(idx0, per_cls, replace=False), rng.choice(idx1, per_cls, replace=False)])
+        rng.shuffle(sel)
+        return sel
+    chosen = []
+    uniq = sorted(set(groups.tolist()))
+    fixed_caps = {}
+    other_real = []
+    for grp in uniq:
+        if grp == "AERIAL_SYN":
+            fixed_caps[grp] = aerial_cap
+        elif grp == "SIM":
+            fixed_caps[grp] = sim_cap
+        elif str(grp).startswith("VID-"):
+            fixed_caps[grp] = synthetic_cap
+        elif str(grp) in ("PUCPR", "UFPR04", "UFPR05"):
+            fixed_caps[grp] = pklot_cap
+        else:
+            other_real.append(grp)
+    rem = max(0, max_total - sum(fixed_caps.values()))
+    other_cap = max(2000, rem // max(1, len(other_real)))
+    for grp in uniq:
+        cap = fixed_caps.get(grp, other_cap)
+        m = (groups == grp)
+        i0 = np.where(m & (y == 0))[0]
+        i1 = np.where(m & (y == 1))[0]
+        half = min(len(i0), len(i1), cap // 2)
+        if half == 0:
+            continue
+        chosen.append(rng.choice(i0, half, replace=False))
+        chosen.append(rng.choice(i1, half, replace=False))
+    sel = np.concatenate(chosen) if chosen else np.arange(len(y))
+    if len(sel) > max_total:
+        i0 = sel[y[sel] == 0]
+        i1 = sel[y[sel] == 1]
+        k = min(len(i0), len(i1), max_total // 2)
+        sel = np.concatenate([rng.choice(i0, k, replace=False), rng.choice(i1, k, replace=False)])
+    rng.shuffle(sel)
+    return sel
+
+
+# ---------------------------------------------------------------- models
+def train_hog_svm(X, y, max_train=20000, seed=0, log=print, groups=None):
+    import cv2
+    rng = np.random.default_rng(seed)
+    sel = _balanced_group_sample(X, y, groups, max_train, rng, synthetic_cap=600, sim_cap=2000, pklot_cap=4500, aerial_cap=3000)
+    X, y = X[sel], y[sel]
+    # Augment 45% of training patches with cast shadows, multiplicative colour-tint & thin lines
     X_aug = X.copy()
-    n_aug = int(len(X_aug) * 0.30)
+    n_aug = int(len(X_aug) * 0.45)
     aug_idx = rng.choice(len(X_aug), n_aug, replace=False)
     yy, xx = np.mgrid[0:64, 0:64].astype(np.float32)
     for k in aug_idx:
         p = X_aug[k].astype(np.float32)
-        if rng.random() < 0.7:
+        if rng.random() < 0.70:
             ang = rng.uniform(0, 2 * np.pi)
-            proj = (xx - 32) * np.cos(ang) + (yy - 32) * np.sin(ang) - rng.uniform(-16, 16)
-            mask = 1.0 / (1.0 + np.exp(-proj / rng.uniform(2.0, 6.0)))
-            sh = rng.uniform(0.42, 0.72) if rng.random() < 0.75 else rng.uniform(1.15, 1.35)
+            proj = (xx - 32) * np.cos(ang) + (yy - 32) * np.sin(ang) - rng.uniform(-18, 18)
+            mask = 1.0 / (1.0 + np.exp(-proj / rng.uniform(1.2, 5.0)))
+            sh = rng.uniform(0.35, 0.72) if rng.random() < 0.78 else rng.uniform(1.12, 1.32)
             p *= (1.0 - mask[..., None] * (1.0 - sh))
-        else:
-            p = p * rng.uniform(0.65, 1.35) + rng.uniform(-12, 12)
+        if rng.random() < 0.60:
+            ch_gain = rng.uniform(0.55, 1.50, size=(1, 1, 3)).astype(np.float32)
+            p = p * ch_gain * rng.uniform(0.75, 1.25)
         if rng.random() < 0.25:
+            col = rng.uniform(180, 245, 3)
+            if rng.random() < 0.5:
+                p[:, :3] = col
+            else:
+                p[:, -3:] = col
+        if rng.random() < 0.20:
             p = cv2.GaussianBlur(p, (3, 3), 0)
         X_aug[k] = np.clip(p, 0, 255).astype(np.uint8)
     t0 = time.time()
     log(f"[HOG-SVM] extracting features for {len(X_aug)} patches ...")
     F = batch_features(list(X_aug))
     log(f"[HOG-SVM] fitting calibrated linear SVM ({F.shape[1]} features) ...")
-    clf = make_pipeline(StandardScaler(), CalibratedClassifierCV(LinearSVC(C=0.01, max_iter=4000), cv=3))
+    clf = make_pipeline(StandardScaler(), CalibratedClassifierCV(LinearSVC(C=0.02, max_iter=5000), cv=3))
     clf.fit(F, y)
     log(f"[HOG-SVM] done in {time.time() - t0:.1f}s")
     return clf
@@ -142,96 +280,125 @@ def predict_hog_svm(clf, X, batch=4000):
 
 def build_cnn():
     import torch.nn as nn
-    # Compact mAlexNet-inspired CNN (64x64 BGR -> 2 logits), ONNX opset 13 / cv2.dnn compatible
+    # Compact stride-1 3x3 CNN (64x64 BGR -> 2 logits), ONNX opset 13 / cv2.dnn compatible.
+    # AvgPool2d(4) on 8x8 maps produces a static 2x2 grid (384 -> 64) to resist camera overfitting.
     return nn.Sequential(
-        nn.Conv2d(3, 16, 5, padding=2), nn.BatchNorm2d(16), nn.ReLU(), nn.MaxPool2d(2),   # 32x32
+        nn.Conv2d(3, 16, 3, padding=1), nn.BatchNorm2d(16), nn.ReLU(), nn.MaxPool2d(2),  # 32x32
         nn.Conv2d(16, 32, 3, padding=1), nn.BatchNorm2d(32), nn.ReLU(), nn.MaxPool2d(2),  # 16x16
         nn.Conv2d(32, 64, 3, padding=1), nn.BatchNorm2d(64), nn.ReLU(), nn.MaxPool2d(2),  # 8x8
-        nn.Conv2d(64, 96, 3, padding=1), nn.BatchNorm2d(96), nn.ReLU(), nn.AdaptiveAvgPool2d(2),
-        nn.Flatten(), nn.Dropout(0.3), nn.Linear(384, 64), nn.ReLU(), nn.Dropout(0.2), nn.Linear(64, 2),
+        nn.Conv2d(64, 96, 3, padding=1), nn.BatchNorm2d(96), nn.ReLU(), nn.AvgPool2d(4),  # 2x2
+        nn.Flatten(), nn.Dropout(0.3), nn.Linear(96 * 2 * 2, 64), nn.ReLU(), nn.Dropout(0.2), nn.Linear(64, 2),
     )
 
 
+_SHADOW_COORDS = None
+
+
 def _augment_cnn_batch(xb, rng):
-    """Apply shadow, optical/perspective jitter, blur/noise, and partial occlusion in-batch."""
+    """Apply sharp/dappled shadows, multiplicative colour-tint invariance, shift jitter & bay markings."""
+    global _SHADOW_COORDS
     import torch
     import torch.nn.functional as F
 
     b = xb.shape[0]
-    # 1. Geometric / optical alignment jitter (flips + small rotation/scale/shift)
+    # 1. Fast geometric jitter (flips + random pad-crop translation; ~100x faster on CPU than grid_sample)
     hflip = torch.rand(b) < 0.5
     vflip = torch.rand(b) < 0.5
     xb[hflip] = xb[hflip].flip(3)
     xb[vflip] = xb[vflip].flip(2)
-    if rng.random() < 0.6:
-        angles = torch.empty(b).uniform_(-0.12, 0.12)  # ~ +/-7 deg
-        scales = torch.empty(b).uniform_(0.92, 1.08)
-        tx = torch.empty(b).uniform_(-0.07, 0.07)
-        ty = torch.empty(b).uniform_(-0.07, 0.07)
-        cos_a, sin_a = torch.cos(angles) / scales, torch.sin(angles) / scales
-        theta = torch.zeros(b, 2, 3, dtype=xb.dtype)
-        theta[:, 0, 0], theta[:, 0, 1], theta[:, 0, 2] = cos_a, -sin_a, tx
-        theta[:, 1, 0], theta[:, 1, 1], theta[:, 1, 2] = sin_a, cos_a, ty
-        grid = F.affine_grid(theta, xb.size(), align_corners=False)
-        xb = F.grid_sample(xb, grid, mode="bilinear", padding_mode="border", align_corners=False)
+    if rng.random() < 0.50:
+        dx, dy = int(rng.integers(-4, 5)), int(rng.integers(-4, 5))
+        if dx != 0 or dy != 0:
+            xb = F.pad(xb, (4, 4, 4, 4), mode="replicate")
+            xb = xb[:, :, 4 + dy:68 + dy, 4 + dx:68 + dx]
 
-    # 2. Lighting, color-temperature & contrast jitter
-    gain = torch.empty(b, 1, 1, 1).uniform_(0.55, 1.40)
-    ch_gain = torch.empty(b, 3, 1, 1).uniform_(0.88, 1.12)
-    bias = torch.empty(b, 1, 1, 1).uniform_(-0.08, 0.08)
-    xb = (xb * gain * ch_gain + bias).clamp(0, 1)
+    # 2. Multiplicative lighting & pavement-tint invariance (preserves contrast & shadows without hue swaps)
+    gain = torch.empty(b, 1, 1, 1).uniform_(0.60, 1.38)
+    ch_gain = torch.empty(b, 3, 1, 1).uniform_(0.55, 1.55) if rng.random() < 0.65 else torch.empty(b, 3, 1, 1).uniform_(0.85, 1.15)
+    xb = (xb * gain * ch_gain).clamp(0, 1)
 
-    # 3. Diagonal / cast shadow & sun-glare gradient (mimics tree/pole/adjacent-car shadows)
+    # 3. Sharp diagonal / side-cast shadow + occasional dappled tree shadow
     if rng.random() < 0.65:
-        coords = torch.linspace(-1.0, 1.0, 64)
-        gy, gx = torch.meshgrid(coords, coords, indexing="ij")
+        if _SHADOW_COORDS is None:
+            coords = torch.linspace(-1.0, 1.0, 64)
+            _SHADOW_COORDS = torch.meshgrid(coords, coords, indexing="ij")
+        gy, gx = _SHADOW_COORDS
         ang = float(rng.uniform(0, 2 * np.pi))
-        offset = float(rng.uniform(-0.5, 0.5))
-        sharpness = float(rng.uniform(4.0, 14.0))
+        offset = float(rng.uniform(-0.55, 0.55))
+        sharpness = float(rng.uniform(5.0, 24.0))
         mask = torch.sigmoid(((gx * np.cos(ang) + gy * np.sin(ang)) - offset) * sharpness)
-        factor = float(rng.uniform(0.38, 0.72)) if rng.random() < 0.75 else float(rng.uniform(1.15, 1.38))
+        factor = float(rng.uniform(0.32, 0.72)) if rng.random() < 0.78 else float(rng.uniform(1.12, 1.32))
         xb = (xb * (1.0 - mask.unsqueeze(0).unsqueeze(0) * (1.0 - factor))).clamp(0, 1)
+    if rng.random() < 0.25:
+        dap = F.interpolate(torch.empty(b, 1, 5, 5).uniform_(0.45, 1.15), size=(64, 64), mode="bilinear", align_corners=False)
+        xb = (xb * dap).clamp(0, 1)
 
-    # 4. Partial obstacle / occlusion patch (tree branch, pole, bumper edge)
-    if rng.random() < 0.35:
-        y0, x0 = int(rng.integers(0, 44)), int(rng.integers(0, 44))
-        h_s, w_s = int(rng.integers(10, 26)), int(rng.integers(10, 26))
-        occ_val = float(rng.uniform(0.05, 0.35))
-        xb[:, :, y0:min(64, y0 + h_s), x0:min(64, x0 + w_s)] *= occ_val
+    # 4. Thin bay-border lines & small wheel-stops (never large car-sized blocks)
+    if rng.random() < 0.25:
+        line_val = float(rng.uniform(0.70, 0.95))
+        if rng.random() < 0.5:
+            xb[:, :, :, :3] = line_val
+        else:
+            xb[:, :, :, -3:] = line_val
+    if rng.random() < 0.20:
+        y0, x0 = int(rng.integers(10, 50)), int(rng.integers(20, 40))
+        h_s, w_s = int(rng.integers(3, 6)), int(rng.integers(4, 8))
+        xb[:, :, y0:min(64, y0 + h_s), x0:min(64, x0 + w_s)] = float(rng.uniform(0.65, 0.95))
 
     # 5. Optical defocus blur + sensor noise (night / rain / fog)
-    if rng.random() < 0.25:
+    if rng.random() < 0.20:
         xb = 0.5 * xb + 0.5 * F.avg_pool2d(xb, kernel_size=3, stride=1, padding=1)
-    if rng.random() < 0.25:
-        xb = (xb + torch.randn_like(xb) * float(rng.uniform(0.01, 0.03))).clamp(0, 1)
+    if rng.random() < 0.20:
+        xb = (xb + torch.randn_like(xb) * float(rng.uniform(0.01, 0.025))).clamp(0, 1)
     return xb
 
 
-def train_cnn(X, y, epochs=8, seed=0, log=print, max_train=150000, batch_size=256):
+def train_cnn(X, y, epochs=8, seed=0, log=print, max_train=46000, batch_size=512, groups=None):
     import copy
     import torch
     import torch.nn as nn
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    if len(X) > max_train:
-        sel = rng.choice(len(X), max_train, replace=False)
-        X, y = X[sel], y[sel]
-    # 10% internal validation split for best-checkpoint selection
-    perm_all = rng.permutation(len(X))
-    n_val = max(1, int(0.1 * len(X)))
-    val_idx, tr_idx = perm_all[:n_val], perm_all[n_val:]
+    # Hold out unseen real cameras (PUCPR + CNRPark-B when available) + AERIAL_SYN slice for cross-lot logit calibration
+    X_ood, y_ood = None, None
+    if groups is not None:
+        uniq_real = sorted({str(g) for g in groups if not (g == "SIM" or str(g).startswith("VID-") or g == "AERIAL_SYN")})
+        cal_grps = [cg for cg in ("PUCPR", "CNRPark-B") if cg in uniq_real]
+        if not cal_grps and len(uniq_real) >= 4:
+            cal_grps = [uniq_real[-1]]
+        if cal_grps and len(uniq_real) - len(cal_grps) >= 3:
+            ood_mask = np.isin(groups, cal_grps)
+            aer_idx = np.where(groups == "AERIAL_SYN")[0]
+            if len(aer_idx) >= 300:
+                aer_hold = rng.choice(aer_idx, len(aer_idx) // 3, replace=False)
+                ood_mask[aer_hold] = True
+            X_ood, y_ood = X[ood_mask], y[ood_mask]
+            X, y, groups = X[~ood_mask], y[~ood_mask], groups[~ood_mask]
+    sel = _balanced_group_sample(X, y, groups, max_train, rng, synthetic_cap=600, sim_cap=3000, pklot_cap=6000, aerial_cap=3000)
+    X, y = X[sel], y[sel]
+    # Stratified 10% internal validation split for best-checkpoint selection
+    idx0 = rng.permutation(np.where(y == 0)[0])
+    idx1 = rng.permutation(np.where(y == 1)[0])
+    nv0, nv1 = max(1, int(0.1 * len(idx0))), max(1, int(0.1 * len(idx1)))
+    val_idx = np.concatenate([idx0[:nv0], idx1[:nv1]])
+    tr_idx = np.concatenate([idx0[nv0:], idx1[nv1:]])
     X_tr, y_tr = X[tr_idx], y[tr_idx]
     X_val, y_val = X[val_idx], y[val_idx]
+
+    # Inverse-frequency class weights eliminate occupied-class prior bias
+    n0 = max(1, int((y_tr == 0).sum()))
+    n1 = max(1, int((y_tr == 1).sum()))
+    w_cls = torch.tensor([(n0 + n1) / (2.0 * n0), (n0 + n1) / (2.0 * n1)], dtype=torch.float32)
 
     torch.set_num_threads(max(1, os.cpu_count() or 1))
     net = build_cnn()
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-4)
     steps_per_ep = (len(X_tr) + batch_size - 1) // batch_size
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=3e-3, total_steps=epochs * steps_per_ep)
-    lossf = nn.CrossEntropyLoss(label_smoothing=0.05)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=4e-3, total_steps=epochs * steps_per_ep)
+    lossf = nn.CrossEntropyLoss(weight=w_cls, label_smoothing=0.02)
     yt = torch.from_numpy(y_tr.astype(np.int64))
     t0 = time.time()
-    best_f1, best_state = -1.0, copy.deepcopy(net.state_dict())
+    best_bal_acc, best_state = -1.0, copy.deepcopy(net.state_dict())
     for ep in range(epochs):
         net.train()
         perm = rng.permutation(len(X_tr))
@@ -257,15 +424,38 @@ def train_cnn(X, y, epochs=8, seed=0, log=print, max_train=150000, batch_size=25
                 vb = torch.from_numpy(np.ascontiguousarray(X_val[i:i + 512].transpose(0, 3, 1, 2))).float() / 255.0
                 vp.append(net(vb).argmax(1).numpy())
         vp = np.concatenate(vp)
-        val_f1 = float(f1_score(y_val, vp, zero_division=0))
         val_acc = float(accuracy_score(y_val, vp))
-        if val_f1 > best_f1:
-            best_f1 = val_f1
+        tpr = float(np.mean(vp[y_val == 1] == 1)) if (y_val == 1).any() else 0.0
+        tnr = float(np.mean(vp[y_val == 0] == 0)) if (y_val == 0).any() else 0.0
+        bal_acc = 0.5 * (tpr + tnr)
+        if bal_acc > best_bal_acc:
+            best_bal_acc = bal_acc
             best_state = copy.deepcopy(net.state_dict())
         log(f"[CNN] epoch {ep + 1}/{epochs}  loss {tot / seen:.4f}  train-acc {correct / seen:.4f}  "
-            f"val-acc {val_acc:.4f}  val-f1 {val_f1:.4f}  ({time.time() - t0:.0f}s)")
+            f"val-acc {val_acc:.4f}  bal-acc {bal_acc:.4f}  ({time.time() - t0:.0f}s)")
     net.load_state_dict(best_state)
     net.eval()
+    if X_ood is not None and len(X_ood) > 0:
+        logits_ood = []
+        with torch.no_grad():
+            for i in range(0, len(X_ood), 512):
+                vb = torch.from_numpy(np.ascontiguousarray(X_ood[i:i + 512].transpose(0, 3, 1, 2))).float() / 255.0
+                logits_ood.append(net(vb).numpy())
+        L = np.concatenate(logits_ood)
+        diff = L[:, 1] - L[:, 0]
+        m0, m1 = (y_ood == 0), (y_ood == 1)
+        best_score, best_delta = -1.0, 0.0
+        for delta in np.linspace(-0.2, 2.2, 121):
+            pr = (diff > delta).astype(int)
+            tpr = float(np.mean(pr[m1] == 1)) if m1.any() else 0.0
+            tnr = float(np.mean(pr[m0] == 0)) if m0.any() else 0.0
+            score = 0.5 * (tpr + tnr) - 0.15 * max(0.0, (1.0 - tnr) - (1.0 - tpr)) - 0.002 * abs(delta)
+            if score > best_score:
+                best_score, best_delta = score, float(delta)
+        with torch.no_grad():
+            net[-1].bias[0] += 0.5 * best_delta
+            net[-1].bias[1] -= 0.5 * best_delta
+        log(f"[CNN] cross-lot logit calibration delta={best_delta:+.3f} (OOD bal-acc={best_score:.4f})")
     return net
 
 
@@ -304,13 +494,20 @@ def threshold_baseline(X_train, y_train, X_test):
 
 # ---------------------------------------------------------------- orchestration
 def run_training(include_sim=True, sim_frames=400, epochs=6, test_groups=None, cnn=True, log=print,
-                 max_train_svm=40000):
+                 max_train_svm=20000):
     os.makedirs(MODELS, exist_ok=True)
     os.makedirs(REPORTS, exist_ok=True)
     X, y, g, w = load_dataset(include_sim=include_sim, sim_frames=sim_frames)
     tr, te = split(g, test_groups)
+    X_tr, y_tr, g_tr = X[tr], y[tr], g[tr]
+    if include_sim:
+        Xa, ya = _synthetic_aerial_patches(n=4000, seed=42)
+        X_tr = np.concatenate([X_tr, Xa])
+        y_tr = np.concatenate([y_tr, ya])
+        g_tr = np.concatenate([g_tr, np.array(["AERIAL_SYN"] * len(ya))])
     log(f"Dataset: {len(X)} patches  (occupied {int(y.sum())}, free {int(len(y) - y.sum())})  "
-        f"groups={sorted(set(g.tolist()))}  train={len(tr)} test={len(te)}  test-groups={sorted(set(g[te].tolist()))}")
+        f"groups={sorted(set(g.tolist()))}  train={len(tr)} (+{len(X_tr) - len(tr)} aerial-syn) "
+        f"test={len(te)}  test-groups={sorted(set(g[te].tolist()))}")
     report = {
         "created": time.strftime("%Y-%m-%d %H:%M:%S"),
         "dataset": {
@@ -328,7 +525,7 @@ def run_training(include_sim=True, sim_frames=400, epochs=6, test_groups=None, c
     log(f"[Threshold] test acc {report['models']['threshold']['accuracy']:.4f}")
     # HOG-SVM
     t0 = time.time()
-    clf = train_hog_svm(X[tr], y[tr], max_train=max_train_svm, log=log)
+    clf = train_hog_svm(X_tr, y_tr, max_train=max_train_svm, log=log, groups=g_tr)
     joblib.dump(clf, os.path.join(MODELS, "hog_svm.joblib"))
     p_svm = predict_hog_svm(clf, X[te])
     report["models"]["hog_svm"] = metrics(y[te], (p_svm > 0.5).astype(int), g[te], w[te])
@@ -338,7 +535,7 @@ def run_training(include_sim=True, sim_frames=400, epochs=6, test_groups=None, c
     if cnn:
         try:
             t0 = time.time()
-            net = train_cnn(X[tr], y[tr], epochs=epochs, log=log)
+            net = train_cnn(X_tr, y_tr, epochs=epochs, log=log, groups=g_tr)
             onnx_path = export_onnx(net, os.path.join(MODELS, "cnn.onnx"))
             p_cnn = predict_cnn_onnx(onnx_path, X[te])
             report["models"]["cnn"] = metrics(y[te], (p_cnn > 0.5).astype(int), g[te], w[te])

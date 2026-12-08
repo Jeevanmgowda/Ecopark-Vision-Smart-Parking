@@ -21,7 +21,7 @@ def main():
     ap.add_argument("--epochs", type=int, default=6)
     ap.add_argument("--test-groups", nargs="*", default=None, help="lots/cameras held out for testing")
     ap.add_argument("--no-cnn", action="store_true")
-    ap.add_argument("--max-train-svm", type=int, default=40000)
+    ap.add_argument("--max-train-svm", type=int, default=20000)
     ap.add_argument("--forecaster", action="store_true", help="also retrain the occupancy forecaster")
     a = ap.parse_args()
     rep = run_training(include_sim=not a.no_sim, sim_frames=a.sim_frames, epochs=a.epochs,

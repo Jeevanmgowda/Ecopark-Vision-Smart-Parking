@@ -34,8 +34,8 @@
     "debounce_frames": 3
   },
   "ensemble_weights": {
-    "threshold": 0.1,
-    "hog_svm": 0.1,
+    "threshold": 0.04,
+    "hog_svm": 0.16,
     "cnn": 0.8
   },
   "simulation": {
