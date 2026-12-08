@@ -16,7 +16,7 @@ import numpy as np
 from . import load_config, path
 from .ai_model import OccupancyForecaster, SlotClassifiers, direction_hint, recommend_slot
 from .calibrate import calibrate
-from .camera import PiCameraSource, PKLotReplaySource, VideoSource
+from .camera import PiCameraSource, PKLotReplaySource, VideoSource, pklot_lots
 from .detector import Debouncer, ThresholdDetector, slot_patches
 from .display import EntryDisplay, sign_message
 from .emissions import EmissionsModel
@@ -75,12 +75,42 @@ class Engine:
     def stop(self):
         self.running = False
         with self.lock:
-            if self.src and hasattr(self.src, "release"):
-                try:
-                    self.src.release()
-                except Exception:
-                    pass
-                self.src = None
+            self._close_src()
+
+    def _select_default_source(self):
+        if self.source.get("kind") != "sim":
+            return
+        spec = None
+        env_src = os.getenv("ECOPARK_DEFAULT_SOURCE", "").strip()
+        if env_src:
+            if env_src == "sim":
+                return
+            if env_src.startswith("dataset:"):
+                spec = {"kind": "dataset", "lot": env_src.split(":", 1)[1]}
+            elif env_src.startswith("video:"):
+                spec = {"kind": "video", "path": env_src.split(":", 1)[1]}
+            elif env_src.startswith(("rtsp://", "http://", "https://")):
+                spec = {"kind": "url", "url": env_src}
+        if spec is None:
+            lots = pklot_lots()
+            for pref in ("UFPR04", "PUCPR", "UFPR05"):
+                if lots.get(pref):
+                    spec = {"kind": "dataset", "lot": pref}
+                    break
+            if spec is None and lots:
+                spec = {"kind": "dataset", "lot": next(iter(lots))}
+        if spec is None:
+            ud = uploads_dir()
+            vids = sorted(f for f in os.listdir(ud) if f.lower().endswith((".mp4", ".avi", ".mov", ".mkv")))
+            if vids:
+                spec = {"kind": "video", "path": os.path.join(ud, vids[0])}
+        if spec is not None:
+            try:
+                ok, msg = self.set_source(spec)
+                if ok:
+                    print(f"[engine] default source: {msg}")
+            except Exception as e:
+                print(f"[engine] default source fallback to sim: {e}")
 
     def _init_models(self):
         from .training import ensure_models
@@ -94,6 +124,7 @@ class Engine:
         if not self.forecaster.models:
             self._set_status("initializing", "Training occupancy forecaster on 21 simulated days ...")
             self.forecaster.train_on_simulation(self.cfg)
+        self._select_default_source()
         self._set_status("running", "")
 
     def _set_status(self, s, msg):
