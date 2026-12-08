@@ -30,7 +30,7 @@ export default function Login() {
   return (
     <div className="login">
       <section className="login-hero">
-        <div className="brand"><div className="mark">P</div>EcoPark Vision</div>
+        <div className="brand"><div className="mark">P</div>ParkSense AI</div>
         <div>
           <h1>City Centre Car Park</h1>
           <p>Operator console</p>
@@ -38,7 +38,7 @@ export default function Login() {
             {'oofooofofo'.split('').map((c, i) => <i key={i} className={c} />)}
           </div>
         </div>
-        <div className="foot">© EcoPark Vision</div>
+        <div className="foot">© ParkSense AI</div>
       </section>
       <section className="login-panel">
         {pending ? (

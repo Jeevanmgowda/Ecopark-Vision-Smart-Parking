@@ -44,7 +44,7 @@ def require_login():
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
-    lot = load_config().get("name", "EcoPark")
+    lot = load_config().get("name", "ParkSense AI")
     if request.method == "POST":
         ip = request.remote_addr or "?"
         if throttle.blocked(ip):
