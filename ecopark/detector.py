@@ -86,3 +86,61 @@ class Debouncer:
                     self.state[i] = p
                     self.count[i] = 0
         return list(self.state)
+
+
+class TemporalSmoother:
+    """Per-bay exponential moving average + hysteresis to eliminate single-frame flicker."""
+
+    def __init__(self, alpha=0.45, low_thresh=0.35, high_thresh=0.65):
+        self.alpha = alpha
+        self.low_thresh = low_thresh
+        self.high_thresh = high_thresh
+        self.ema = None
+        self.state = None
+        self.prev_raw = None
+        self.raw_flips = 0
+        self.smooth_flips = 0
+        self.updates = 0
+
+    def reset(self, size):
+        self.ema = None
+        self.state = None
+        self.prev_raw = None
+        self.raw_flips = 0
+        self.smooth_flips = 0
+        self.updates = 0
+
+    def update(self, probs):
+        probs = [float(p) for p in probs]
+        raw = [int(p > 0.5) for p in probs]
+        if self.state is None or len(self.state) != len(probs):
+            self.ema = list(probs)
+            self.state = list(raw)
+            self.prev_raw = list(raw)
+            return list(self.state)
+
+        self.updates += len(probs)
+        for i, p in enumerate(probs):
+            if raw[i] != self.prev_raw[i]:
+                self.raw_flips += 1
+            self.prev_raw[i] = raw[i]
+
+            e = self.alpha * p + (1.0 - self.alpha) * self.ema[i]
+            self.ema[i] = e
+            prev = self.state[i]
+            if prev == 0 and e >= self.high_thresh:
+                self.state[i] = 1
+                self.smooth_flips += 1
+            elif prev == 1 and e <= self.low_thresh:
+                self.state[i] = 0
+                self.smooth_flips += 1
+        return list(self.state)
+
+    @property
+    def flicker_rate(self):
+        """Return {'raw': flips_per_100, 'smoothed': flips_per_100}."""
+        denom = max(1, self.updates) / 100.0
+        return {
+            "raw": round(self.raw_flips / denom, 3),
+            "smoothed": round(self.smooth_flips / denom, 3),
+        }

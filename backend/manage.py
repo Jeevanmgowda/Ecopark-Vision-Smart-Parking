@@ -50,8 +50,18 @@ def push_metrics(a):
     if not os.path.exists(fp):
         sys.exit("reports/metrics.json not found - run train.py first")
     with open(fp, "r", encoding="utf-8") as f:
-        sb.insert("model_runs", [{"report": json.load(f)}])
-    print("metrics pushed to model_runs")
+        report = json.load(f)
+    stamp = report.get("created", "latest").replace(" ", "_").replace(":", "-")
+    artifacts = {}
+    for fname in ("cnn.onnx", "hog_svm.joblib"):
+        local_fp = path("models", fname)
+        if os.path.exists(local_fp):
+            obj_path = f"runs/{stamp}/{fname}"
+            with open(local_fp, "rb") as mf:
+                sb.storage_upload("models", obj_path, mf.read())
+            artifacts[fname] = obj_path
+    sb.insert("model_runs", [{"report": report, "artifacts": artifacts}])
+    print(f"metrics and {len(artifacts)} artifact(s) pushed to model_runs")
 
 
 def main():

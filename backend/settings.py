@@ -13,6 +13,7 @@ SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY", "")
 SITE_CODE = os.getenv("SITE_CODE", "CCP-01")
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
 MAX_UPLOAD_MB = max(1, int(os.getenv("MAX_UPLOAD_MB", "500")))
+TRUSTED_PROXY = os.getenv("TRUSTED_PROXY", "").strip().lower() in ("1", "true", "yes", "on")
 FRONTEND_DIST = os.path.join(ROOT, "frontend", "dist")
 
 

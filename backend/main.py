@@ -1,34 +1,39 @@
-"""EcoPark Vision API (FastAPI) - CV engine + Supabase.
+"""ParkSense AI API (FastAPI) - CV engine + Supabase.
 
     .venv\\Scripts\\python -m uvicorn backend.main:app --port 8010
 """
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import json
 import logging
 import os
 import re
+import secrets
 import threading
 import time
+from typing import Any, Literal
 
+import cv2
 import httpx
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from ecopark import path
 from ecopark.camera import pklot_lots
 from ecopark.engine import Engine, uploads_dir
 from . import settings
-from .auth import member_cache_clear, member_for, require_member, require_owner, user_headers
-from .supa import Supabase, SupabaseLayouts, SupabaseStore
+from .auth import member_cache_invalidate, member_for, require_member, require_owner, user_headers
+from .supa import Supabase, SupabaseLayouts, SupabaseStore, UserAlreadyExistsError
 
 VIDEO_EXT = (".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm")
 
 
 class _RedactTokens(logging.Filter):
-    """Keep access tokens (?token=...) out of the server logs."""
-    pat = re.compile(r"(token=)[^&\s\"]+")
+    """Keep access tokens and stream tickets out of the server logs."""
+    pat = re.compile(r"((?:token|ticket)=)[^&\s\"]+")
 
     def filter(self, record):
         if isinstance(record.args, tuple):
@@ -39,10 +44,35 @@ class _RedactTokens(logging.Filter):
 
 for _name in ("uvicorn.access", "uvicorn.error"):
     logging.getLogger(_name).addFilter(_RedactTokens())
+def _apply_site_cfg(cfg: dict, site_row: dict):
+    if not site_row:
+        return
+    if site_row.get("name"):
+        cfg["name"] = site_row["name"]
+    site_meta = cfg.setdefault("site", {})
+    if site_row.get("address") is not None:
+        site_meta["address"] = site_row["address"]
+    if site_row.get("camera") is not None:
+        site_meta["camera"] = site_row["camera"]
+    if site_row.get("tariff"):
+        cfg["tariff"].update({k: v for k, v in site_row["tariff"].items() if k in cfg["tariff"]})
+
+
+def _get_engine(camera_id: str | None = None) -> Engine:
+    if not camera_id:
+        return engine
+    eng = engines.get(camera_id)
+    if eng is None:
+        raise HTTPException(404, "camera not found")
+    return eng
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global engine, site, sb
+    global engine, site, sb, engines, cameras_meta
     store = layouts = None
+    engines = {}
+    cameras_meta = {}
     if settings.SUPABASE_SECRET_KEY:
         sb = Supabase()
         rows = sb.select("sites", {"code": f"eq.{settings.SITE_CODE}", "select": "*"})
@@ -53,22 +83,49 @@ async def lifespan(_app: FastAPI):
         print(f"[supabase] connected - site {site['code']} ({site['name']})")
     else:
         print("[supabase] SUPABASE_SECRET_KEY not set - logging to local SQLite only")
-    engine = Engine(store=store, layout_store=layouts)
-    if site.get("tariff"):
-        engine.cfg["tariff"].update({k: v for k, v in site["tariff"].items() if k in engine.cfg["tariff"]})
-    engine.start()
+
+    cam_rows = []
+    if sb and site:
+        try:
+            cam_rows = sb.select("cameras", {"site_id": f"eq.{site['id']}", "active": "eq.true", "order": "created_at"})
+        except Exception:
+            cam_rows = []
+
+    if cam_rows:
+        for cam in cam_rows:
+            eng = Engine(store=store, layout_store=layouts, camera_id=cam["id"], camera_name=cam["name"])
+            _apply_site_cfg(eng.cfg, site)
+            spec = cam.get("source_spec")
+            if isinstance(spec, dict) and spec.get("kind") and spec.get("kind") != "sim":
+                try:
+                    eng.set_source(spec)
+                except Exception as exc:
+                    print(f"[camera] {cam['name']} source init failed: {exc}")
+            eng.start()
+            engines[cam["id"]] = eng
+            cameras_meta[cam["id"]] = cam
+        engine = next(iter(engines.values()))
+    else:
+        engine = Engine(store=store, layout_store=layouts, camera_id="default", camera_name="Primary Camera")
+        _apply_site_cfg(engine.cfg, site)
+        engine.start()
+        engines["default"] = engine
+        cameras_meta["default"] = {"id": "default", "name": "Primary Camera", "source_spec": {"kind": "sim"}, "active": True}
+
     try:
         yield
     finally:
-        if engine:
-            engine.stop()
+        for eng in engines.values():
+            eng.stop()
 
 
-app = FastAPI(title="EcoPark Vision API", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
+app = FastAPI(title="ParkSense AI API", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.CORS_ORIGINS, allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 
 engine: Engine = None
+engines: dict[str, Engine] = {}
+cameras_meta: dict[str, dict] = {}
 site = {}
 sb = None
 
@@ -82,12 +139,108 @@ def _clean(o):
 def health():
     s = engine.store
     return {"ok": True, "engine": engine.status, "supabase": bool(sb),
-            "write_errors": getattr(s, "errors", 0), "last_error": getattr(s, "last_error", None)}
+            "write_errors": getattr(s, "errors", 0), "pending_writes": getattr(s, "pending", 0),
+            "last_error": getattr(s, "last_error", None)}
 
 
 @app.get("/api/me")
 def me(m=Depends(require_member)):
     return {k: m[k] for k in ("id", "email", "name", "role", "site_id")}
+
+
+# ------------------------------------------------------------------ request schemas
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    name: str = ""
+
+
+class TeamRoleUpdate(BaseModel):
+    role: Literal["owner", "staff"]
+
+
+class ControlRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    method: str | None = None
+    paused: bool | None = None
+    speed: float | None = None
+    demand: float | None = None
+    threshold: float | None = None
+    daylight: float | None = None
+
+
+class TariffUpdate(BaseModel):
+    first_hour: float | None = Field(default=None, ge=0)
+    per_additional_hour: float | None = Field(default=None, ge=0)
+    daily_max: float | None = Field(default=None, ge=0)
+    grace_minutes: float | None = Field(default=None, ge=0)
+
+
+class SourceSpec(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    kind: str
+    file: str | None = None
+    path: str | None = None
+    lot: str | None = None
+    weather: str | None = None
+    camera_index: int | None = None
+    url: str | None = None
+
+
+class LayoutSaveRequest(BaseModel):
+    slots: list[dict[str, Any]]
+    entrance: list[float] | tuple[float, float] | None = None
+
+
+class CameraCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    source_spec: SourceSpec | None = None
+    active: bool = True
+
+
+class SiteUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    address: str | None = Field(default=None, max_length=250)
+    camera: str | None = Field(default=None, max_length=120)
+
+
+class AlertPrefsUpdate(BaseModel):
+    lot_full: bool | None = None
+    camera_offline: bool | None = None
+    low_accuracy: bool | None = None
+    email_enabled: bool | None = None
+
+
+_local_alerts: list[dict] = []
+_local_audit: list[dict] = []
+
+
+def _audit(m: dict, action: str, detail: dict | None = None):
+    entry = {
+        "actor_id": m.get("id"),
+        "actor_email": m.get("email"),
+        "action": action,
+        "detail": detail or {},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if sb and site:
+        try:
+            sb.insert("audit_logs", [{"site_id": site["id"], "actor_id": m.get("id"),
+                                      "actor_email": m.get("email"), "action": action, "detail": detail or {}}])
+        except Exception:
+            pass
+    _local_audit.insert(0, entry)
+    del _local_audit[200:]
+
+
+def _client_ip(request: Request) -> str:
+    if settings.TRUSTED_PROXY:
+        xff = request.headers.get("x-forwarded-for", "")
+        if xff:
+            first = xff.split(",")[0].strip()
+            if first:
+                return first
+    return request.client.host if request.client else "?"
 
 
 # ------------------------------------------------------------------ registration / team
@@ -97,33 +250,38 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 @app.post("/api/register")
-def register(body: dict, request: Request):
+def register(body: RegisterRequest, request: Request):
     """Create an account. The first account becomes the site owner; later ones wait for owner approval."""
     if not sb:
         raise HTTPException(503, "Registration needs the Supabase secret key on the server")
-    ip = request.client.host if request.client else "?"
+    ip = _client_ip(request)
     now = time.time()
     with _reg_lock:
         hits = [t for t in _reg_hits.get(ip, []) if now - t < 3600]
         if len(hits) >= 5:
             raise HTTPException(429, "Too many sign-ups from this address. Try again later.")
         _reg_hits[ip] = hits + [now]
-    email = str(body.get("email", "")).strip().lower()
-    password = str(body.get("password", ""))
-    name = str(body.get("name", "")).strip()[:80] or email
+    email = body.email.strip().lower()
+    password = body.password
+    name = body.name.strip()[:80] or email
     if not EMAIL_RE.match(email):
         raise HTTPException(400, "Enter a valid email address")
     if len(password) < 8:
         raise HTTPException(400, "Use at least 8 characters for the password")
-    if sb.admin_find_user(email):
-        raise HTTPException(409, "An account with this email already exists. Sign in instead.")
-    owners = sb.select("site_members", {"site_id": f"eq.{site['id']}", "role": "eq.owner", "select": "user_id"})
-    role = "pending" if owners else "owner"
     try:
         u = sb.admin_create_user(email, password, name)
+    except UserAlreadyExistsError:
+        raise HTTPException(409, "An account with this email already exists. Sign in instead.")
     except RuntimeError:
         raise HTTPException(400, "Could not create the account")
-    sb.insert("site_members", [{"site_id": site["id"], "user_id": u["id"], "role": role}])
+    try:
+        role = sb.rpc("claim_site_member", {"p_site_id": site["id"], "p_user_id": u["id"]})
+    except Exception:
+        try:
+            sb.admin_delete_user(u["id"])
+        except Exception:
+            pass
+        raise HTTPException(500, "Could not assign site membership")
     return {"ok": True, "role": role}
 
 
@@ -142,14 +300,12 @@ def team(m=Depends(require_owner)):
 
 
 @app.patch("/api/team/{uid}")
-def team_role(uid: str, body: dict, m=Depends(require_owner)):
-    role = body.get("role")
-    if role not in ("owner", "staff"):
-        raise HTTPException(400, "role must be owner or staff")
+def team_role(uid: str, body: TeamRoleUpdate, m=Depends(require_owner)):
     if uid == m["id"]:
         raise HTTPException(400, "You cannot change your own role")
-    sb.update("site_members", {"site_id": site["id"], "user_id": uid}, {"role": role})
-    member_cache_clear()
+    sb.update("site_members", {"site_id": site["id"], "user_id": uid}, {"role": body.role})
+    member_cache_invalidate(uid)
+    _audit(m, "team.role", {"target_user_id": uid, "role": body.role})
     return {"ok": True}
 
 
@@ -159,24 +315,101 @@ def team_remove(uid: str, m=Depends(require_owner)):
         raise HTTPException(400, "You cannot remove yourself")
     sb.delete("site_members", {"site_id": site["id"], "user_id": uid})
     sb.admin_delete_user(uid)
-    member_cache_clear()
+    member_cache_invalidate(uid)
+    _audit(m, "team.remove", {"target_user_id": uid})
     return {"ok": True}
 
 
-# ------------------------------------------------------------------ live state
+# ------------------------------------------------------------------ cameras & live state
+@app.get("/api/cameras")
+def list_cameras(m=Depends(require_member)):
+    out = []
+    for cid, eng in engines.items():
+        meta = cameras_meta.get(cid, {})
+        out.append({
+            "id": cid,
+            "name": meta.get("name") or eng.camera_name or cid,
+            "active": meta.get("active", True),
+            "source_spec": meta.get("source_spec") or eng.source,
+            "status": eng.status,
+            "source": eng.source,
+        })
+    return out
+
+
+@app.post("/api/cameras")
+def create_camera(body: CameraCreate, m=Depends(require_owner)):
+    global engine
+    spec = body.source_spec.model_dump(exclude_none=True) if body.source_spec else {"kind": "sim"}
+    if sb and site:
+        h = {"apikey": settings.SUPABASE_SECRET_KEY, "Content-Type": "application/json", "Prefer": "return=representation"}
+        if settings.SUPABASE_SECRET_KEY.startswith("eyJ"):
+            h["Authorization"] = f"Bearer {settings.SUPABASE_SECRET_KEY}"
+        r = sb.http.post(
+            f"{sb.url}/rest/v1/cameras",
+            json=[{"site_id": site["id"], "name": body.name.strip(), "source_spec": spec, "active": body.active}],
+            headers=h,
+        )
+        if r.status_code >= 400:
+            raise HTTPException(400, "Could not create camera")
+        cam = r.json()[0]
+    else:
+        cam = {"id": f"cam-{secrets.token_hex(4)}", "name": body.name.strip(), "source_spec": spec, "active": body.active}
+    store = engine.store if engine else None
+    layouts = engine.layout_store if engine else None
+    eng = Engine(store=store, layout_store=layouts, camera_id=cam["id"], camera_name=cam["name"])
+    _apply_site_cfg(eng.cfg, site)
+    if spec.get("kind") and spec.get("kind") != "sim":
+        try:
+            eng.set_source(spec)
+        except Exception:
+            pass
+    if cam.get("active", True):
+        eng.start()
+    engines[cam["id"]] = eng
+    cameras_meta[cam["id"]] = cam
+    if engine is None:
+        engine = eng
+    return cam
+
+
+@app.delete("/api/cameras/{cam_id}")
+def delete_camera(cam_id: str, m=Depends(require_owner)):
+    if cam_id not in engines:
+        raise HTTPException(404, "camera not found")
+    if len(engines) <= 1:
+        raise HTTPException(400, "Cannot remove the last active camera")
+    eng = engines.pop(cam_id)
+    cameras_meta.pop(cam_id, None)
+    eng.stop()
+    if sb and site and cam_id != "default":
+        sb.delete("cameras", {"site_id": site["id"], "id": cam_id})
+    return {"ok": True}
+
+
 @app.get("/api/state")
-def state(m=Depends(require_member)):
-    return _clean(engine.state or {"status": engine.status, "status_msg": engine.status_msg})
+def state(camera_id: str | None = Query(default=None), m=Depends(require_member)):
+    eng = _get_engine(camera_id)
+    return _clean(eng.state or {"status": eng.status, "status_msg": eng.status_msg})
+
+
+WS_RECHECK_INTERVAL = 30.0
+STREAM_TICKET_TTL = 60.0
+_stream_tickets: dict[str, tuple[float, str, str | None]] = {}  # ticket -> (expires_at, user_id, camera_id)
+_ticket_lock = threading.Lock()
 
 
 @app.websocket("/ws/state")
-async def ws_state(ws: WebSocket):
+async def ws_state(ws: WebSocket, camera_id: str | None = Query(default=None)):
     await ws.accept()
     tok = ws.query_params.get("token")
     if not tok:
         try:
             raw = await asyncio.wait_for(ws.receive_text(), timeout=5.0)
-            tok = json.loads(raw).get("token")
+            msg = json.loads(raw)
+            tok = msg.get("token")
+            if not camera_id:
+                camera_id = msg.get("camera_id")
         except (asyncio.TimeoutError, json.JSONDecodeError, WebSocketDisconnect, RuntimeError):
             await ws.close(code=4401)
             return
@@ -184,21 +417,54 @@ async def ws_state(ws: WebSocket):
     if not m:
         await ws.close(code=4401)
         return
+    last_check = time.monotonic()
     try:
         while True:
-            s = engine.state or {"status": engine.status, "status_msg": engine.status_msg}
+            now = time.monotonic()
+            if now - last_check >= WS_RECHECK_INTERVAL:
+                last_check = now
+                refreshed = await asyncio.to_thread(member_for, tok, True)
+                if not refreshed:
+                    await ws.close(code=4403)
+                    return
+            eng = engines.get(camera_id) if camera_id else engine
+            if eng is None:
+                eng = engine
+            s = eng.state or {"status": eng.status, "status_msg": eng.status_msg}
             await ws.send_text(json.dumps(s, default=float))
             await asyncio.sleep(0.5)
     except (WebSocketDisconnect, RuntimeError):
         pass
 
 
+@app.post("/api/stream_ticket")
+def create_stream_ticket(camera_id: str | None = Query(default=None), m=Depends(require_member)):
+    """Issue a 60-second single-use ticket for /api/video_feed so JWTs are never placed in URLs."""
+    if camera_id and camera_id not in engines:
+        raise HTTPException(404, "camera not found")
+    now = time.time()
+    ticket = secrets.token_urlsafe(24)
+    with _ticket_lock:
+        expired = [k for k, (exp, _, _) in _stream_tickets.items() if exp < now]
+        for k in expired:
+            _stream_tickets.pop(k, None)
+        _stream_tickets[ticket] = (now + STREAM_TICKET_TTL, m["id"], camera_id)
+    return {"ticket": ticket, "expires_in": int(STREAM_TICKET_TTL)}
+
+
 @app.get("/api/video_feed")
-async def video_feed(m=Depends(require_member)):
+async def video_feed(ticket: str | None = Query(default=None)):
+    now = time.time()
+    with _ticket_lock:
+        entry = _stream_tickets.pop(ticket, None) if ticket else None
+    if not entry or entry[0] < now:
+        raise HTTPException(401, "invalid or expired stream ticket")
+    eng = _get_engine(entry[2])
+
     async def gen():
         last = None
         while True:
-            j = engine.jpeg
+            j = eng.jpeg
             if j is not None and j is not last:
                 last = j
                 yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + j + b"\r\n"
@@ -207,72 +473,122 @@ async def video_feed(m=Depends(require_member)):
 
 
 @app.get("/api/sign")
-async def sign_feed():
+async def sign_feed(camera_id: str | None = Query(default=None)):
     """Public feed for the entry display - sign text only."""
+    eng = _get_engine(camera_id)
+
     async def gen():
         while True:
-            yield f"data: {json.dumps({'sign': (engine.state or {}).get('sign')}, default=float)}\n\n"
+            yield f"data: {json.dumps({'sign': (eng.state or {}).get('sign')}, default=float)}\n\n"
             await asyncio.sleep(1.0)
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/history")
-def history(m=Depends(require_member)):
-    return _clean(engine.history_list())
+def history(camera_id: str | None = Query(default=None), m=Depends(require_member)):
+    eng = _get_engine(camera_id)
+    return _clean(eng.history_list())
 
 
 # ------------------------------------------------------------------ control (owner)
 @app.post("/api/control")
-def control(body: dict, m=Depends(require_owner)):
-    body.pop("tariff", None)  # tariff goes through /api/tariff so it is persisted
-    return {"ok": True, "message": engine.control(body)}
+def control(body: ControlRequest, camera_id: str | None = Query(default=None), m=Depends(require_owner)):
+    eng = _get_engine(camera_id)
+    payload = body.model_dump(exclude_none=True)
+    payload.pop("tariff", None)  # tariff goes through /api/tariff so it is persisted
+    return {"ok": True, "message": eng.control(payload)}
+
+
+@app.put("/api/site")
+def update_site(body: SiteUpdate, m=Depends(require_owner)):
+    updates = body.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(400, "No site fields provided")
+    if sb and site:
+        rows = sb.update("sites", {"id": site["id"]}, updates)
+        if rows:
+            site.update(rows[0])
+    else:
+        site.update(updates)
+    for eng in engines.values():
+        _apply_site_cfg(eng.cfg, site)
+    return {"ok": True, "site": {k: site.get(k) for k in ("id", "code", "name", "address", "camera")}}
 
 
 @app.put("/api/tariff")
-def tariff(body: dict, m=Depends(require_owner)):
+def tariff(body: TariffUpdate, m=Depends(require_owner)):
     t = dict(engine.cfg["tariff"])
-    for k, v in body.items():
+    for k, v in body.model_dump(exclude_none=True).items():
         if k in t and k != "currency_symbol":
-            try:
-                t[k] = max(0.0, float(v))
-            except (TypeError, ValueError):
-                raise HTTPException(400, f"invalid value for {k}")
+            t[k] = max(0.0, float(v))
     # update as the signed-in owner: RLS + column grant enforce who may change it
     r = httpx.patch(f"{settings.SUPABASE_URL}/rest/v1/sites", params={"id": f"eq.{m['site_id']}"},
                     headers={**user_headers(m["token"]), "Content-Type": "application/json",
                              "Prefer": "return=representation"}, json={"tariff": t}, timeout=10)
     if r.status_code >= 400 or not r.json():
         raise HTTPException(400, "could not save tariff")
-    engine.control({"tariff": t})
+    for eng in engines.values():
+        eng.control({"tariff": t})
+    _audit(m, "tariff.update", t)
     return {"ok": True, "tariff": t}
 
 
 @app.get("/api/sources")
-def sources(m=Depends(require_member)):
+def sources(camera_id: str | None = Query(default=None), m=Depends(require_member)):
+    eng = _get_engine(camera_id)
     vids = sorted(f for f in os.listdir(uploads_dir()) if f.lower().endswith(VIDEO_EXT))
-    return {"videos": vids, "pklot": {k: len(v) for k, v in pklot_lots().items()}, "current": engine.source}
+    return {"videos": vids, "pklot": {k: len(v) for k, v in pklot_lots().items()}, "current": eng.source}
 
 
 @app.post("/api/source")
-def set_source(spec: dict, m=Depends(require_owner)):
-    if spec.get("kind") == "video":
-        name = os.path.basename(spec.get("file", ""))
-        spec["path"] = os.path.join(uploads_dir(), name)
-        if not os.path.exists(spec["path"]):
+def set_source(spec: SourceSpec, camera_id: str | None = Query(default=None), m=Depends(require_owner)):
+    eng = _get_engine(camera_id)
+    payload = spec.model_dump(exclude_none=True)
+    if payload.get("kind") == "video":
+        name = os.path.basename(payload.get("file") or "")
+        payload["path"] = os.path.join(uploads_dir(), name)
+        if not os.path.exists(payload["path"]):
             raise HTTPException(404, "video not found")
     try:
-        ok, msg = engine.set_source(spec)
+        ok, msg = eng.set_source(payload)
     except Exception as e:
         ok, msg = False, str(e)
+    if ok:
+        _audit(m, "source.change", {"camera_id": camera_id or "default", "kind": payload.get("kind")})
     return {"ok": ok, "message": msg}
 
 
+def _unique_upload_path(filename: str) -> tuple[str, str]:
+    clean = "".join(c if c.isalnum() or c in "-_." else "_" for c in os.path.basename(filename))
+    stem, ext = os.path.splitext(clean)
+    stem = stem or "upload"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    base_dir = uploads_dir()
+    candidate = f"{stem}_{stamp}{ext}"
+    dest = os.path.join(base_dir, candidate)
+    while os.path.exists(dest):
+        candidate = f"{stem}_{stamp}_{secrets.token_hex(3)}{ext}"
+        dest = os.path.join(base_dir, candidate)
+    return candidate, dest
+
+
+def _validate_video_file(path_str: str) -> bool:
+    cap = cv2.VideoCapture(path_str)
+    try:
+        if not cap.isOpened():
+            return False
+        ok, frame = cap.read()
+        return bool(ok and frame is not None)
+    finally:
+        cap.release()
+
+
 @app.post("/api/upload")
-async def upload(video: UploadFile = File(...), m=Depends(require_owner)):
+async def upload(video: UploadFile = File(...), camera_id: str | None = Query(default=None), m=Depends(require_owner)):
+    eng = _get_engine(camera_id)
     if not video.filename or not video.filename.lower().endswith(VIDEO_EXT):
         raise HTTPException(400, "unsupported video format")
-    name = "".join(c if c.isalnum() or c in "-_." else "_" for c in os.path.basename(video.filename))
-    dest = os.path.join(uploads_dir(), name)
+    name, dest = _unique_upload_path(video.filename)
     max_bytes = settings.MAX_UPLOAD_MB * 1024 * 1024
     total_bytes = 0
     try:
@@ -290,33 +606,45 @@ async def upload(video: UploadFile = File(...), m=Depends(require_owner)):
         if os.path.exists(dest):
             os.remove(dest)
         raise HTTPException(500, f"Upload failed: {e}")
+
+    valid = await asyncio.to_thread(_validate_video_file, dest)
+    if not valid:
+        if os.path.exists(dest):
+            os.remove(dest)
+        raise HTTPException(400, "Could not decode video file")
+
     try:
-        ok, msg = await asyncio.to_thread(engine.set_source, {"kind": "video", "path": dest})
+        ok, msg = await asyncio.to_thread(eng.set_source, {"kind": "video", "path": dest})
     except Exception as e:
         ok, msg = False, str(e)
     return {"ok": ok, "message": msg, "file": name}
 
 
 @app.get("/api/snapshot.jpg")
-def snapshot(m=Depends(require_member)):
-    return Response(engine.snapshot_jpeg(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+def snapshot(camera_id: str | None = Query(default=None), m=Depends(require_member)):
+    eng = _get_engine(camera_id)
+    return Response(eng.snapshot_jpeg(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/layout")
-def get_layout(m=Depends(require_member)):
-    return _clean({"slots": engine.slots, "entrance": list(engine.entrance),
-                   "frame_size": list(engine.frame_size), "source": engine.source})
+def get_layout(camera_id: str | None = Query(default=None), m=Depends(require_member)):
+    eng = _get_engine(camera_id)
+    return _clean({"slots": eng.slots, "entrance": list(eng.entrance),
+                   "frame_size": list(eng.frame_size), "source": eng.source})
 
 
 @app.post("/api/layout")
-def save_layout(body: dict, m=Depends(require_owner)):
-    n = engine.save_layout(body.get("slots", []), body.get("entrance"))
+def save_layout(body: LayoutSaveRequest, camera_id: str | None = Query(default=None), m=Depends(require_owner)):
+    eng = _get_engine(camera_id)
+    n = eng.save_layout(body.slots, body.entrance)
+    _audit(m, "layout.save", {"camera_id": camera_id or "default", "bays": n})
     return {"ok": True, "message": f"Saved {n} bays"}
 
 
 @app.get("/api/hough")
-def hough(m=Depends(require_owner)):
-    slots, info = engine.hough_preview()
+def hough(camera_id: str | None = Query(default=None), m=Depends(require_owner)):
+    eng = _get_engine(camera_id)
+    slots, info = eng.hough_preview()
     return _clean({"slots": slots, "info": info})
 
 
@@ -336,9 +664,87 @@ def retrain(m=Depends(require_owner)):
 
 @app.post("/api/reload_models")
 def reload_models(m=Depends(require_owner)):
-    if engine.clf:
-        engine.clf.reload()
-    return {"ok": True, "available": engine.clf.available if engine.clf else []}
+    for eng in engines.values():
+        if eng.clf:
+            eng.clf.reload()
+    return {"ok": True, "available": engine.clf.available if engine and engine.clf else []}
+
+
+@app.post("/api/models/{run_id}/activate")
+def activate_model_run(run_id: int, m=Depends(require_owner)):
+    if not sb:
+        raise HTTPException(503, "Model registry requires Supabase on the server")
+    member_site_id = m["site_id"]
+    rows = sb.select("model_runs", {"site_id": f"eq.{member_site_id}", "id": f"eq.{run_id}", "select": "*"})
+    if not rows:
+        raise HTTPException(404, "model run not found")
+    run = rows[0]
+    artifacts = run.get("artifacts") or {}
+    models_dir = path("models")
+    os.makedirs(models_dir, exist_ok=True)
+    downloaded = []
+    for fname, obj_path in artifacts.items():
+        if fname in ("cnn.onnx", "hog_svm.joblib") and isinstance(obj_path, str):
+            data = sb.storage_download("models", obj_path)
+            with open(os.path.join(models_dir, fname), "wb") as f:
+                f.write(data)
+            downloaded.append(fname)
+    sb.update("model_runs", {"site_id": member_site_id, "is_active": True}, {"is_active": False})
+    sb.update("model_runs", {"site_id": member_site_id, "id": run_id}, {"is_active": True})
+    for eng in engines.values():
+        if eng.clf:
+            eng.clf.reload()
+    _audit(m, "model.activate", {"run_id": run_id, "downloaded": downloaded})
+    return {"ok": True, "run_id": run_id, "downloaded": downloaded,
+            "available": engine.clf.available if engine and engine.clf else []}
+
+
+# ------------------------------------------------------------------ alerts & audit log
+@app.get("/api/alerts")
+def list_alerts(m=Depends(require_member)):
+    if sb and site:
+        try:
+            return sb.select("alerts", {"site_id": f"eq.{site['id']}", "order": "created_at.desc", "limit": 50})
+        except Exception:
+            pass
+    return _local_alerts[:50]
+
+
+@app.post("/api/alerts/{alert_id}/ack")
+def ack_alert(alert_id: int, m=Depends(require_owner)):
+    if sb and site:
+        sb.update("alerts", {"site_id": site["id"], "id": alert_id}, {"acknowledged": True})
+    for a in _local_alerts:
+        if a.get("id") == alert_id:
+            a["acknowledged"] = True
+    return {"ok": True}
+
+
+@app.get("/api/alerts/prefs")
+def get_alert_prefs(m=Depends(require_member)):
+    default = {"lot_full": True, "camera_offline": True, "low_accuracy": True, "email_enabled": False}
+    return {**default, **(site.get("alert_prefs") or {})}
+
+
+@app.put("/api/alerts/prefs")
+def update_alert_prefs(body: AlertPrefsUpdate, m=Depends(require_owner)):
+    prefs = {**{"lot_full": True, "camera_offline": True, "low_accuracy": True, "email_enabled": False},
+             **(site.get("alert_prefs") or {}), **body.model_dump(exclude_none=True)}
+    if sb and site:
+        sb.update("sites", {"id": site["id"]}, {"alert_prefs": prefs})
+    site["alert_prefs"] = prefs
+    _audit(m, "alerts.prefs", prefs)
+    return {"ok": True, "prefs": prefs}
+
+
+@app.get("/api/audit_logs")
+def list_audit_logs(m=Depends(require_owner)):
+    if sb and site:
+        try:
+            return sb.select("audit_logs", {"site_id": f"eq.{site['id']}", "order": "created_at.desc", "limit": 100})
+        except Exception:
+            pass
+    return _local_audit[:100]
 
 
 # ------------------------------------------------------------------ frontend (production build)

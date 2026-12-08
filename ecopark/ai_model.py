@@ -109,17 +109,28 @@ class OccupancyForecaster:
 
 
 # ------------------------------------------------------------------ guidance
-def recommend_slot(slots, occupied, entrance):
-    """Nearest detected-free slot to the entrance (shortest drive = least emissions)."""
-    best, bi = None, None
-    for i, (s, o) in enumerate(zip(slots, occupied)):
-        if o:
-            continue
-        cx, cy = centroid(s["poly"])
-        d = math.hypot(cx - entrance[0], cy - entrance[1])
-        if best is None or d < best:
-            best, bi = d, i
-    return bi, best
+def recommend_slot(slots, occupied, entrance, preferred_type="standard"):
+    """Nearest detected-free slot to the entrance, respecting bay types (standard/accessible/ev/reserved)."""
+    def _nearest(candidates):
+        best, bi = None, None
+        for i in candidates:
+            cx, cy = centroid(slots[i]["poly"])
+            d = math.hypot(cx - entrance[0], cy - entrance[1])
+            if best is None or d < best:
+                best, bi = d, i
+        return bi, best
+
+    free_idx = [i for i, o in enumerate(occupied) if not o]
+    if not free_idx:
+        return None, None
+    pref = [i for i in free_idx if slots[i].get("type", "standard") == preferred_type]
+    if pref:
+        return _nearest(pref)
+    if preferred_type == "standard":
+        general = [i for i in free_idx if slots[i].get("type", "standard") not in ("accessible", "ev", "reserved")]
+        if general:
+            return _nearest(general)
+    return _nearest(free_idx)
 
 
 def direction_hint(slot_poly, entrance, frame_h):

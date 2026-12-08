@@ -38,11 +38,11 @@ class Store:
                    "fuel_saved_l,forecast30) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                    (time.time(), source, clock, method, free, total, occ, acc, co2, fuel, f30))
 
-    def event(self, source, clock, kind, slot="", detail=""):
+    def event(self, source, clock, kind, slot="", detail="", is_demo=False):
         self._exec("INSERT INTO events(ts,source,clock,kind,slot,detail) VALUES(?,?,?,?,?,?)",
                    (time.time(), source, clock, kind, slot or "", detail or ""))
 
-    def saving(self, source, clock, slot, su, sg, fuel, co2):
+    def saving(self, source, clock, slot, su, sg, fuel, co2, is_demo=False):
         self._exec("INSERT INTO savings(ts,source,clock,slot,search_unguided_s,search_guided_s,fuel_saved_l,"
                    "co2_saved_kg) VALUES(?,?,?,?,?,?,?,?)", (time.time(), source, clock, slot or "", su, sg, fuel, co2))
 

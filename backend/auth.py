@@ -16,17 +16,21 @@ def user_headers(token):
     return {"apikey": settings.SUPABASE_PUBLISHABLE_KEY, "Authorization": f"Bearer {token}"}
 
 
-def member_for(token):
-    """Return {'id','email','name','role','site_id'} or None. Cached for 60 s per token."""
+def member_for(token, bypass_cache: bool = False):
+    """Return {'id','email','name','role','site_id'} or None. Cached for 60 s per token unless bypass_cache=True."""
     if not token:
         return None
     now = time.time()
-    with _lock:
-        hit = _cache.get(token)
-        if hit and hit[0] > now:
-            return hit[1]
+    if not bypass_cache:
+        with _lock:
+            hit = _cache.get(token)
+            if hit and hit[0] > now:
+                return hit[1]
     r = _http.get(f"{settings.SUPABASE_URL}/auth/v1/user", headers=user_headers(token))
     if r.status_code != 200:
+        if bypass_cache:
+            with _lock:
+                _cache.pop(token, None)
         return None
     u = r.json()
     # runs as the user: RLS only returns their own membership rows
@@ -45,6 +49,14 @@ def member_for(token):
     return member
 
 
+def member_cache_invalidate(user_id: str):
+    """Remove all cached tokens belonging to user_id."""
+    with _lock:
+        stale = [tok for tok, (_, m) in _cache.items() if m and m.get("id") == user_id]
+        for tok in stale:
+            _cache.pop(tok, None)
+
+
 def member_cache_clear():
     with _lock:
         _cache.clear()
@@ -54,7 +66,7 @@ def _token(request: Request):
     h = request.headers.get("authorization", "")
     if h.lower().startswith("bearer "):
         return h[7:]
-    return request.query_params.get("token")  # <img>/EventSource can't send headers
+    return None
 
 
 def require_member(request: Request):

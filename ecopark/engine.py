@@ -17,7 +17,7 @@ from . import load_config, path
 from .ai_model import OccupancyForecaster, SlotClassifiers, direction_hint, recommend_slot
 from .calibrate import calibrate
 from .camera import PiCameraSource, PKLotReplaySource, VideoSource, pklot_lots
-from .detector import Debouncer, ThresholdDetector, slot_patches
+from .detector import TemporalSmoother, ThresholdDetector, slot_patches
 from .display import EntryDisplay, sign_message
 from .emissions import EmissionsModel
 from .layout import centroid, default_layout, load_layout, poly_iou, save_layout
@@ -30,8 +30,11 @@ METHOD_LABELS = {"threshold": "Pixel-intensity threshold", "hog_svm": "AI: HOG +
 
 
 class Engine:
-    def __init__(self, cfg=None, hardware_display=False, store=None, layout_store=None):
+    def __init__(self, cfg=None, hardware_display=False, store=None, layout_store=None,
+                 camera_id=None, camera_name=None):
         self.cfg = cfg or load_config()
+        self.camera_id = camera_id
+        self.camera_name = camera_name
         self.lock = threading.Lock()
         self.store = store or Store()
         self.layout_store = layout_store  # optional remote layout persistence (Supabase)
@@ -40,7 +43,7 @@ class Engine:
         self.clf = None
         self.forecaster = None
         self.emissions = EmissionsModel(self.cfg)
-        self.debouncer = Debouncer(self.cfg["detector"]["debounce_frames"])
+        self.debouncer = TemporalSmoother()
         self.sim = ParkingSimulator(self.cfg)
         self.src = None
         self.source = {"kind": "sim", "name": "Simulation", "key": "sim"}
@@ -63,6 +66,8 @@ class Engine:
         self.occ_hist = collections.deque(maxlen=400)  # (abs_hours, occ)
         self.frame_no = 0
         self.fps_meas = 0.0
+        self.last_frame_ts = time.time()
+        self._alert_cd = {}
         self.state = {}
         self.training = None
         self._reset_metrics()
@@ -164,6 +169,9 @@ class Engine:
         self.prev_shown = None
         self.frame_no = 0
 
+    def _is_demo(self) -> bool:
+        return self.source.get("kind") == "sim"
+
     def set_source(self, spec):
         kind = spec.get("kind", "sim")
         with self.lock:
@@ -176,7 +184,7 @@ class Engine:
                 self.entrance = (self.cfg["entrance"]["x"], self.cfg["entrance"]["y"])
                 self.frame_size = (self.cfg["frame"]["width"], self.cfg["frame"]["height"])
                 self._reset_metrics()
-                self.store.event("sim", "", "source", "", "Simulation")
+                self.store.event("sim", "", "source", "", "Simulation", is_demo=True)
                 return True, "Simulation started"
             if kind in ("video", "webcam", "url"):
                 src = spec.get("path") if kind == "video" else (str(spec.get("index", 0)) if kind == "webcam" else spec.get("url"))
@@ -190,6 +198,7 @@ class Engine:
             frame, _, _ = new_src.read()
             if frame is None:
                 return False, "source returned no frames"
+            self.last_frame_ts = time.time()
             self._close_src()
             self.src = new_src
             self.source = {"kind": new_src.kind, "name": new_src.name, "key": new_src.key}
@@ -208,7 +217,7 @@ class Engine:
             self.slots, self.layout_mode, self.entrance = slots, mode, ent
             self.raw = frame
             self._reset_metrics()
-            self.store.event(self.source["key"], "", "source", "", self.source["name"])
+            self.store.event(self.source["key"], "", "source", "", self.source["name"], is_demo=self._is_demo())
             msg = f"{self.source['name']}: {len(slots)} slots ({mode})"
             if mode == "none":
                 msg += " - open the Slot Editor to draw bays"
@@ -269,7 +278,8 @@ class Engine:
 
     def save_layout(self, slots, entrance=None):
         with self.lock:
-            clean = [{"id": s.get("id") or f"S{i + 1}", "poly": [[float(x), float(y)] for x, y in s["poly"]]}
+            clean = [{"id": s.get("id") or f"S{i + 1}", "type": s.get("type", "standard"),
+                      "poly": [[float(x), float(y)] for x, y in s["poly"]]}
                      for i, s in enumerate(slots) if len(s.get("poly", [])) >= 4]
             self.slots = clean
             if entrance:
@@ -337,7 +347,10 @@ class Engine:
             else:
                 frame, ref_truth, meta = self.src.read()
                 if frame is None:
+                    if time.time() - self.last_frame_ts > 60:
+                        self._emit_alert("camera_offline", "critical", f"Camera {self.camera_name or 'primary'} offline > 60s")
                     return
+                self.last_frame_ts = time.time()
                 ref_polys = getattr(self.src, "ref_polys", None)
                 self._mapping(ref_polys)
                 lt = time.localtime()
@@ -370,7 +383,7 @@ class Engine:
             method = self.method if self.method in probs else "threshold"
             p_active = probs.get(method, np.zeros(0))
             raw_pred = [int(v > 0.5) for v in p_active]
-            shown = self.debouncer.update(raw_pred) if n else []
+            shown = self.debouncer.update(p_active) if n else []
 
             # ---------------- ground truth & live accuracy
             truth = None
@@ -389,10 +402,11 @@ class Engine:
 
             # ---------------- guidance
             # guide only to bays that are free in the debounced AND the instantaneous prediction
-            order = sorted([i for i in range(n) if not shown[i] and not raw_pred[i]],
+            order = sorted([i for i in range(n) if not shown[i] and not raw_pred[i]
+                            and slots[i].get("type", "standard") not in ("accessible", "ev", "reserved")],
                            key=lambda i: math.dist(centroid(slots[i]["poly"]), self.entrance))
             self.reco_order = list(order)
-            rec = order[0] if order else None
+            rec, _ = recommend_slot(slots, [bool(shown[i] or raw_pred[i]) for i in range(n)], self.entrance)
             rec_info = None
             if rec is not None:
                 rec_info = {"index": rec, "id": slots[rec]["id"],
@@ -466,6 +480,7 @@ class Engine:
                 self.history.append(hrec)
                 self.store.snapshot(src_key, clock, method, free, n, occ, active_acc,
                                     em["co2_kg_saved"], em["fuel_l_saved"], fc.get(30),
+                                    is_demo=self._is_demo(),
                                     x_hours=abs_h, co2_unguided_kg=em["co2_kg_unguided"],
                                     co2_guided_kg=em["co2_kg_guided"], revenue=biz["revenue_today"],
                                     entries=biz["entries_today"])
@@ -484,7 +499,7 @@ class Engine:
                 "sensitivity": self.thr.sensitivity, "threshold": self.thr.threshold,
                 "layout_mode": self.layout_mode, "needs_layout": n == 0,
                 "frame_size": list(self.frame_size), "entrance": list(self.entrance),
-                "slots": [{"id": s["id"], "occupied": int(shown[i]), "prob": round(float(p_active[i]), 3),
+                "slots": [{"id": s["id"], "type": s.get("type", "standard"), "occupied": int(shown[i]), "prob": round(float(p_active[i]), 3),
                            "truth": None if truth is None else truth[i],
                            "probs": {m: round(float(probs[m][i]), 3) for m in probs}}
                           for i, s in enumerate(slots)],
@@ -502,6 +517,8 @@ class Engine:
                 "events": list(self.events)[-25:],
                 "fps": round(self.fps_meas, 1), "frame_no": self.frame_no,
                 "meta": meta, "training": self.training,
+                "flicker_rate": self.debouncer.flicker_rate,
+                "camera_id": self.camera_id, "camera_name": self.camera_name,
             }
 
     # ================================================================ business
@@ -517,7 +534,7 @@ class Engine:
         rec = {"day": day_key, "slot": slot_id, "stay_min": stay * 60, "fee": self.fee(stay)}
         self.sessions.append(rec)
         if hasattr(self.store, "session"):
-            self.store.session(self.source["key"], day_key, slot_id, rec["stay_min"], rec["fee"])
+            self.store.session(self.source["key"], day_key, slot_id, rec["stay_min"], rec["fee"], is_demo=self._is_demo())
 
     def _business(self, day_key, abs_h, n):
         today = [s for s in self.sessions if s["day"] == day_key]
@@ -537,6 +554,14 @@ class Engine:
             "recent": [dict(s) for s in list(self.sessions)[-12:]][::-1],
         }
 
+    def _emit_alert(self, kind, level, message, cooldown=300.0):
+        now = time.time()
+        if now - self._alert_cd.get(kind, 0.0) < cooldown:
+            return
+        self._alert_cd[kind] = now
+        if hasattr(self.store, "alert"):
+            self.store.alert(self.camera_id, kind, level, message)
+
     def _alerts(self, free, n, occ, fc, acc, has_truth):
         out = []
         if n == 0:
@@ -544,26 +569,29 @@ class Engine:
             return out
         if free == 0:
             out.append({"level": "critical", "text": "Lot full - entry sign showing FULL"})
+            self._emit_alert("lot_full", "critical", "Lot full - entry sign showing FULL")
         elif occ >= 0.85:
             out.append({"level": "warning", "text": f"Near capacity - {free} bays left"})
         if fc.get(30, 0) >= 0.95 and free > 0:
             out.append({"level": "warning", "text": "Forecast: lot full within 30 min"})
         if has_truth and acc and acc["n"] > 500 and acc["accuracy"] < 0.9:
-            out.append({"level": "serious", "text": f"Detection accuracy low ({acc['accuracy'] * 100:.0f}%)"})
+            msg = f"Detection accuracy low ({acc['accuracy'] * 100:.0f}%)"
+            out.append({"level": "serious", "text": msg})
+            self._emit_alert("low_accuracy", "warning", msg)
         if self.frame_no > 50 and self.fps_meas < 1.5:
             out.append({"level": "serious", "text": "Camera processing rate low"})
         return out
 
     def _event(self, clock, kind, slot, detail):
         self.events.append({"clock": clock, "kind": kind, "slot": slot, "detail": detail})
-        self.store.event(self.source["key"], clock, kind, slot, detail)
+        self.store.event(self.source["key"], clock, kind, slot, detail, is_demo=self._is_demo())
 
     def _log_arrival(self, src_key, clock, slot, u, g, note):
         fuel = self.emissions.litres(max(0, u - g))
         co2 = self.emissions.co2_kg(fuel)
         kind = "arrive" if slot else "turned_away"
         self._event(clock, kind, slot, f"saved {u - g:.0f}s / {co2 * 1000:.0f} g CO2 " + note)
-        self.store.saving(src_key, clock, slot, u, g, fuel, co2)
+        self.store.saving(src_key, clock, slot, u, g, fuel, co2, is_demo=self._is_demo())
 
     def _annotate(self, frame, slots, shown, probs, truth, rec, clock, free, n, method, meta):
         vis = frame.copy()
