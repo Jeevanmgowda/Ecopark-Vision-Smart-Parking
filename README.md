@@ -1,4 +1,4 @@
-# EcoPark Vision: Computer Vision Empty Parking Slot Detection & Emissions Minimizer
+# ParkSense AI: Computer Vision Empty Parking Slot Detection & Emissions Minimizer
 
 **EVS Project #38**  ·  PO2, PO3, PO5, PO10  ·  **SDG 11** (Sustainable Cities) · **SDG 13** (Climate Action)
 
@@ -43,7 +43,20 @@ Tables: `sites`, `site_members` (owner / staff), `profiles`, `camera_layouts`, `
 `parking_events`, `parking_sessions`, `emission_savings`, `model_runs`. Every table has RLS: members read only
 their own site's rows, only owners can change the tariff, and only the backend (secret key) writes data.
 
+```mermaid
+flowchart LR
+  C[Camera / video / simulator] --> E[OpenCV engine]
+  E --> A[FastAPI · port 8010]
+  A --> DB[(Supabase · RLS)]
+  A --> W[React dashboard · Vite]
+  A --> S[Public entry sign]
+  W -->|Auth, analytics, reports| DB
+  E -->|SQLite outbox when disconnected| Q[(Local data)]
+```
+
 ## Quick start
+
+### Windows (PowerShell)
 
 ```powershell
 # 1. Python backend
@@ -58,15 +71,31 @@ python -m venv .venv
 cd frontend; npm install; npm run dev
 ```
 
+### Linux / macOS
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt -r backend/requirements.txt
+.venv/bin/uvicorn backend.main:app --port 8010
+cd frontend && npm ci && npm run dev
+```
+
+### API reference
+
+Interactive OpenAPI documentation is served at `http://localhost:8010/api/docs` (schema at `/api/openapi.json`).
+
 Open **http://localhost:5173/** and sign in. The entry sign at **/display** is public.
+The API reference is at **http://localhost:8010/api/docs**.
 For production, run `npm run build` in `frontend/`; FastAPI then serves `frontend/dist` itself on port 8010.
 
 * Staff accounts: `python -m backend.manage create-user staff@yourlot.com --role staff` (read-only console).
 * Push training results to the Models page: `python -m backend.manage push-metrics`.
 * If `SUPABASE_SECRET_KEY` is empty the backend still runs and logs to local SQLite (`data/ecopark.db`).
-* In the Supabase dashboard, turn off **Authentication > Sign In / Providers > Allow new users to sign up**, so that
-  only accounts you create can sign in. Access needs a `site_members` row in any case.
-* `python app.py` still starts the original single-file Flask console with local accounts. Use it for offline Raspberry Pi kiosks.
+* If Supabase becomes unavailable after startup, queued writes are persisted in `data/supabase-outbox.db` and replayed in order when connectivity returns. `/api/health` reports the pending count.
+* In the Supabase dashboard:
+  1. Turn off **Authentication > Sign In / Providers > Allow new users to sign up**, so that only accounts created through `/api/register` (or `backend.manage create-user`) can sign in. Access needs a `site_members` row in any case.
+  2. Turn on **Authentication > Providers / Password Security > Leaked Password Protection** (HaveIBeenPwned check) to block compromised passwords.
+* The original Flask console is retained under `legacy/` for reference. The supported dashboard is the React app served by Vite or the production container.
 
 On the first run the app trains the AI models on simulated data, which takes about 1 to 3 minutes.
 
@@ -90,10 +119,13 @@ python datasets/prepare.py --per-group 8000       # -> data/patches.npz
 python train.py --epochs 8                        # -> models/*.joblib, models/cnn.onnx, reports/metrics.json
 ```
 
-* **PKLot**: de Almeida et al., *Expert Systems with Applications* 42(11), 2015. 12,416 images from 3 lots (PUCPR, UFPR04, UFPR05) in sunny, cloudy and rainy weather. CC BY 4.0.
-* **CNRPark+EXT**: Amato et al., *Expert Systems with Applications* 72, 2017. About 150k patches from 9 cameras.
+## Dataset attribution
+
+* **PKLot** (licensed under **CC BY 4.0**): de Almeida, P. R. L., Oliveira, L. S., Britto, A. S., Silva, E. J., & Koerich, A. L. (2015), *PKLot – A robust dataset for parking lot classification*, *Expert Systems with Applications*, 42(11), 4937–4949. 12,416 images from 3 lots (PUCPR, UFPR04, UFPR05) in sunny, cloudy, and rainy weather.
+* **CNRPark+EXT**: Amato, G., Carrara, F., Falchi, F., Gennaro, C., Meghini, C., & Vairo, C. (2017), *Deep learning for decentralized parking lot occupancy detection*, *Expert Systems with Applications*, 72, 327–334. ~150k patches from 9 cameras.
 * The test split **holds out an entire parking lot** (UFPR05, or CNRPark-B), which shows how well the models generalise to a camera they have never seen.
 * To keep multi-GB datasets out of a cloud-synced folder, set `ECOPARK_DATA=D:\ecopark-data` before running these scripts and the app.
+* To download the bundled sample videos from a GitHub Release without cloning large LFS objects, run `python tools/fetch_assets.py`.
 
 The **AI Models** tab in the dashboard shows accuracy, precision, recall, F1, speed, and accuracy for each lot and each weather condition from `reports/metrics.json`.
 
@@ -118,12 +150,11 @@ The **AI Models** tab in the dashboard shows accuracy, precision, recall, F1, sp
 ```bash
 sudo apt install python3-opencv python3-picamera2
 pip install flask scikit-learn scikit-image joblib luma.led_matrix   # no torch needed: the CNN runs through cv2.dnn
-# copy models/ from your PC, then:
-python app.py --pi --host 0.0.0.0
+# copy models/ from your PC, then follow deploy/pi/README.md for the FastAPI service and kiosk
 ```
 
-`--pi` uses the Pi camera (`picamera2`) and drives a MAX7219 LED matrix over SPI (`ecopark/display.py`).
-Any HDMI screen opened at `/display` can also act as the entry sign.
+The optional Pi camera source uses `picamera2`; `ecopark/display.py` can drive a MAX7219 LED matrix over SPI.
+An HDMI screen running Chromium in kiosk mode can show the public `/display` entry sign.
 
 ## Project layout
 
@@ -133,7 +164,7 @@ backend/supa.py        Supabase PostgREST client + batched non-blocking writer
 backend/auth.py        Supabase JWT verification + site membership / owner checks
 backend/manage.py      create-user, push-metrics (needs the secret key)
 frontend/src/          React app: pages/, components/ (SVG charts, bay editor), lib/ (auth, live, data)
-app.py                 standalone Flask console (offline / Pi kiosk mode)
+legacy/                archived Flask console and templates
 train.py               model training CLI
 ecopark/simulator.py   synthetic camera + traffic model
 ecopark/camera.py      video / webcam / RTSP / Pi camera / PKLot replay sources
@@ -147,11 +178,20 @@ ecopark/engine.py      real-time pipeline thread
 ecopark/storage.py     SQLite logging
 ecopark/display.py     entry sign (console / MAX7219)
 datasets/              download + prepare scripts
-templates/, static/    dashboard UI (no CDN dependencies; works offline)
 tests/                 pytest suite
+deploy/pi/              Raspberry Pi systemd and kiosk guide
 ```
 
-Run the tests with `python -m pytest -q`.
+## Testing
+
+* **Backend (pytest)**: `python -m pytest -q` (includes local Supabase RLS tests when `SUPABASE_LOCAL_URL` / `SUPABASE_LOCAL_ANON_KEY` / `SUPABASE_LOCAL_SERVICE_KEY` are set)
+* **Frontend unit tests (Vitest)**: `cd frontend && npm test`
+* **Frontend E2E (Playwright)**: `cd frontend && npx playwright test`
+* **Typecheck & lint**: `cd frontend && npx tsc -b && npx oxlint src && npm run build`
+
+## Screenshots & demo
+
+Capture dashboard screenshots (Overview, Live, Analytics heatmap, Impact PDF, Display kiosk) and a short walkthrough GIF in `docs/screenshots/` for your EVS project report.
 
 ## Programme outcomes
 
