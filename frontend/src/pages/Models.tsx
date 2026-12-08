@@ -9,9 +9,10 @@ import { supabase } from '../lib/supabase'
 export default function Models() {
   const { member } = useAuth()
   const { state } = useLive()
-  const [runs, setRuns] = useState<{ id: number; created_at: string; report: any }[]>([])
+  const [runs, setRuns] = useState<{ id: number; created_at: string; report: any; is_active?: boolean; artifacts?: Record<string, string> }[]>([])
   const [sel, setSel] = useState(0)
   const [local, setLocal] = useState<any>(null)
+  const [busyAct, setBusyAct] = useState(false)
   const owner = member?.role === 'owner'
 
   const load = useCallback(async () => {
@@ -28,7 +29,8 @@ export default function Models() {
     was.current = !!training?.running
   }, [training, load])
 
-  const m = runs[sel]?.report ?? local
+  const curRun = runs[sel]
+  const m = curRun?.report ?? local
   const order = m?.models ? ['ensemble', 'cnn', 'hog_svm', 'threshold'].filter(k => m.models[k]) : []
   const best = order.slice().sort((a, b) => m.models[b].accuracy - m.models[a].accuracy)[0]
   const pick = m?.models ? (m.models.ensemble || m.models[best]) : null
@@ -41,7 +43,15 @@ export default function Models() {
           <h2>Test results {m?.dataset && <span className="muted">· {m.dataset.total.toLocaleString()} images · held-out: {m.dataset.test_groups.join(', ')}</span>}</h2>
           <div className="row nomb">
             {runs.length > 1 && <select value={sel} onChange={e => setSel(+e.target.value)} aria-label="Training run" style={{ width: 'auto' }}>
-              {runs.map((r, i) => <option key={r.id} value={i}>{dt(r.created_at)}</option>)}</select>}
+              {runs.map((r, i) => <option key={r.id} value={i}>{dt(r.created_at)}{r.is_active ? ' (Active)' : ''}</option>)}</select>}
+            {curRun?.is_active && <span className="live-pill ok"><i className="dot" />Active</span>}
+            {owner && curRun && !curRun.is_active && (
+              <button className="btn btn-ghost" disabled={busyAct} onClick={async () => {
+                setBusyAct(true)
+                try { await api(`/api/models/${curRun.id}/activate`, { method: 'POST', body: {} }); await load() }
+                finally { setBusyAct(false) }
+              }}>{busyAct ? 'Activating…' : 'Activate'}</button>
+            )}
             {owner && <button className="btn btn-ghost" onClick={async () => { await api('/api/reload_models', { body: {} }); load() }}>Reload</button>}
             {owner && <button className="btn" disabled={training?.running} onClick={() => api('/api/retrain', { body: {} })}>Retrain</button>}
           </div>

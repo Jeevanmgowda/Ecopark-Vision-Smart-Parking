@@ -22,8 +22,13 @@ function Clock() {
 
 export default function Layout() {
   const { member, signOut } = useAuth()
-  const { state, conn } = useLive()
+  const { state, conn, cameras, cameraId, setCameraId, includeDemo, setIncludeDemo } = useLive()
   const loc = useLocation()
+  const [dark, setDark] = useState(() => localStorage.getItem('parksense-theme') === 'dark')
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    localStorage.setItem('parksense-theme', dark ? 'dark' : 'light')
+  }, [dark])
   const page = NAV.find(n => n.to === loc.pathname) ?? NAV[0]
   useEffect(() => { document.title = `${page.label} · ${member?.site.name ?? 'ParkSense AI'}` }, [page, member])
   const running = state?.status === 'running' && state.source
@@ -50,6 +55,19 @@ export default function Layout() {
             <span className="crumb">{running ? `${state.source.name} · ${state.clock}` : '—'}</span>
           </div>
           <div className="top-right">
+            <button className="btn btn-ghost btn-sm theme-toggle" onClick={() => setDark(v => !v)} aria-pressed={dark}>
+              {dark ? 'Light mode' : 'Dark mode'}
+            </button>
+            {cameras.length > 1 && (
+              <select aria-label="Select camera" value={cameraId ?? ''} onChange={e => setCameraId(e.target.value)}
+                className="btn btn-ghost btn-sm">
+                {cameras.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            )}
+            <label className="chk-inline" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <input type="checkbox" checked={includeDemo} onChange={e => setIncludeDemo(e.target.checked)} />
+              Include demo data
+            </label>
             <span className={'live-pill ' + pill[0]}><i className="dot" />{pill[1]}</span>
             <Clock />
           </div>

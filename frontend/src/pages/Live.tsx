@@ -9,7 +9,7 @@ import { useLive } from '../lib/live'
 type Kind = 'sim' | 'video' | 'dataset' | 'webcam'
 
 export default function Live() {
-  const { state: st } = useLive()
+  const { state: st, cameraId } = useLive()
   const { member } = useAuth()
   const owner = member?.role === 'owner'
   const [sources, setSources] = useState<{ videos: string[]; pklot: Record<string, number> }>({ videos: [], pklot: {} })
@@ -22,12 +22,13 @@ export default function Live() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [sens, setSens] = useState<number | null>(null)
   const [editor, setEditor] = useState(false)
+  const cameraQuery = cameraId ? `?camera_id=${encodeURIComponent(cameraId)}` : ''
 
-  const loadSources = useCallback(() => api('/api/sources').then(s => {
+  const loadSources = useCallback(() => api(`/api/sources${cameraQuery}`).then(s => {
     setSources(s)
     setVideo(v => v || s.videos[0] || '')
     setLot(l => l || Object.keys(s.pklot)[0] || '')
-  }).catch(() => {}), [])
+  }).catch(() => {}), [cameraQuery])
   useEffect(() => { loadSources() }, [loadSources])
 
   if (!st?.source || st.status !== 'running') return <Waiting />
@@ -38,12 +39,12 @@ export default function Live() {
     setMsg({ ok: true, text: 'Connecting…' })
     try { const r = await p; setMsg({ ok: r.ok !== false, text: r.message }) } catch (e) { setMsg({ ok: false, text: (e as Error).message }) }
   }
-  const setSource = (spec: object) => run(api('/api/source', { body: spec }))
-  const control = (body: object) => run(api('/api/control', { body }))
+  const setSource = (spec: object) => run(api(`/api/source${cameraQuery}`, { body: spec }))
+  const control = (body: object) => run(api(`/api/control${cameraQuery}`, { body }))
   const onFile = async (f: File | undefined) => {
     if (!f) return
     setProg(0); setMsg({ ok: true, text: `Uploading ${f.name}…` })
-    try { const r = await upload(f, setProg); setMsg({ ok: r.ok, text: r.message }); loadSources() }
+    try { const r = await upload(f, setProg, cameraQuery); setMsg({ ok: r.ok, text: r.message }); loadSources() }
     catch (e) { setMsg({ ok: false, text: (e as Error).message }) }
     setProg(null)
   }

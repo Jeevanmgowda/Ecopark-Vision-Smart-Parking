@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useLive, type LiveState } from '../lib/live'
 import { MODEL_NAMES, pct } from '../lib/format'
@@ -7,10 +8,21 @@ import Icon from './Icon'
 
 export function Feed({ big }: { big?: boolean }) {
   const { session } = useAuth()
+  const { cameraId } = useLive()
   const t = session?.access_token
+  const [ticket, setTicket] = useState<string | null>(null)
+  useEffect(() => {
+    if (!t) return
+    let active = true
+    const q = cameraId ? `?camera_id=${encodeURIComponent(cameraId)}` : ''
+    api<{ ticket: string }>(`/api/stream_ticket${q}`, { method: 'POST' })
+      .then(res => { if (active) setTicket(res.ticket) })
+      .catch(() => { if (active) setTicket(null) })
+    return () => { active = false }
+  }, [t, cameraId])
   return (
     <div className={'feed' + (big ? ' big' : '')}>
-      {t ? <img src={`/api/video_feed?token=${encodeURIComponent(t)}`} alt="Live annotated camera feed" /> : null}
+      {t && ticket ? <img src={`/api/video_feed?ticket=${encodeURIComponent(ticket)}`} alt="Live annotated camera feed" /> : null}
     </div>
   )
 }
@@ -34,7 +46,7 @@ export function Bays({ st, compact }: { st: LiveState; compact?: boolean }) {
       {st.slots.map((b: any, i: number) => (
         <div key={b.id + i} className={`bay ${b.occupied ? 'occ' : 'free'}${i === rec ? ' rec' : ''}`}
           onMouseMove={e => setHover({ i, cx: e.clientX, cy: e.clientY })}>
-          {b.id}<small>{b.occupied ? 'Occupied' : 'Free'}</small>
+          {b.id}<small>{b.type && b.type !== 'standard' ? `${b.type.replace('_', ' ')} · ` : ''}{b.occupied ? 'Occupied' : 'Free'}</small>
         </div>
       ))}
       {s && hover && <Tip x={hover.cx} y={hover.cy}>
@@ -56,7 +68,7 @@ export function Waiting() {
   const { state, conn } = useLive()
   return (
     <div className="page"><div className="card"><div className="empty tall">
-      {conn === 'offline' ? 'Processing server unreachable — start the backend on port 8000.'
+      {conn === 'offline' ? 'Processing server unreachable — start the backend on port 8010.'
         : `Starting system… ${state?.status_msg ?? ''}`}
     </div></div></div>
   )

@@ -12,9 +12,9 @@ export interface HPoint {
 /** Occupancy history for the active camera: stored in Supabase, falls back to the engine's in-memory buffer. */
 export function useHistory() {
   const { member } = useAuth()
-  const { state } = useLive()
+  const { state, includeDemo } = useLive()
   const src = state?.source?.key as string | undefined
-  const snaps = useSnapshots(member?.site.id, src)
+  const snaps = useSnapshots(member?.site.id, src, 720, 5000, includeDemo)
   const [local, setLocal] = useState<HPoint[]>([])
   const useLocal = !snaps.length
   useEffect(() => {

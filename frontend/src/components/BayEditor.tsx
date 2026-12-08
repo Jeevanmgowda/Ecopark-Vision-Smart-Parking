@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, token } from '../lib/api'
+import { useLive } from '../lib/live'
 
-type Slot = { id: string; poly: number[][] }
+type BayType = 'standard' | 'accessible' | 'ev' | 'reserved'
+type Slot = { id: string; type: BayType; poly: number[][] }
 
 export default function BayEditor({ onClose }: { onClose: () => void }) {
+  const { cameraId } = useLive()
+  const cameraQuery = cameraId ? `?camera_id=${encodeURIComponent(cameraId)}` : ''
   const cv = useRef<HTMLCanvasElement>(null)
   const [img, setImg] = useState<HTMLImageElement | null>(null)
   const [slots, setSlots] = useState<Slot[]>([])
@@ -16,20 +20,20 @@ export default function BayEditor({ onClose }: { onClose: () => void }) {
   closeRef.current = onClose
   useEffect(() => {
     let url = ''
-    api<{ slots: Slot[]; entrance: number[] }>('/api/layout').then(l => {
-      setSlots(l.slots.map(s => ({ id: s.id, poly: s.poly.map(p => [p[0], p[1]]) })))
+    api<{ slots: Slot[]; entrance: number[] }>(`/api/layout${cameraQuery}`).then(l => {
+      setSlots(l.slots.map(s => ({ id: s.id, type: s.type ?? 'standard', poly: s.poly.map(p => [p[0], p[1]]) })))
       setEntrance(l.entrance)
     })
     token().then(t => {
       const im = new Image()
       im.onload = () => setImg(im)
-      fetch('/api/snapshot.jpg', { headers: { Authorization: `Bearer ${t}` } })
+      fetch(`/api/snapshot.jpg${cameraQuery}`, { headers: { Authorization: `Bearer ${t}` } })
         .then(r => r.blob()).then(b => { url = URL.createObjectURL(b); im.src = url })
     })
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current() }
     addEventListener('keydown', esc)
     return () => { removeEventListener('keydown', esc); if (url) URL.revokeObjectURL(url) }
-  }, []) // load once per opening; live-state re-renders must not reset the drawing
+  }, [cameraQuery]) // load once per opening; live-state re-renders must not reset the drawing
 
   useEffect(() => {
     const c = cv.current
@@ -58,16 +62,16 @@ export default function BayEditor({ onClose }: { onClose: () => void }) {
     const p = [Math.round((e.clientX - r.left) * c.width / r.width), Math.round((e.clientY - r.top) * c.height / r.height)]
     if (mode === 'entrance') { setEntrance(p); setMode('bay'); setInfo('Entrance set'); return }
     const next = [...cur, p]
-    if (next.length === 4) { setSlots(s => [...s, { id: 'S' + (s.length + 1), poly: next }]); setCur([]) } else setCur(next)
+    if (next.length === 4) { setSlots(s => [...s, { id: 'S' + (s.length + 1), type: 'standard', poly: next }]); setCur([]) } else setCur(next)
   }
   const auto = async () => {
-    const r = await api<{ slots: Slot[] }>('/api/hough')
+    const r = await api<{ slots: Slot[] }>(`/api/hough${cameraQuery}`)
     setInfo(r.slots.length ? `${r.slots.length} bays detected` : 'No bay lines found')
-    if (r.slots.length) setSlots(r.slots)
+    if (r.slots.length) setSlots(r.slots.map(s => ({ ...s, type: s.type ?? 'standard' })))
   }
   const save = async () => {
     try {
-      const r = await api<{ message: string }>('/api/layout', { body: { slots, entrance } })
+      const r = await api<{ message: string }>(`/api/layout${cameraQuery}`, { body: { slots, entrance } })
       setInfo(r.message); setTimeout(onClose, 600)
     } catch (err) { setInfo((err as Error).message) }
   }
@@ -83,6 +87,13 @@ export default function BayEditor({ onClose }: { onClose: () => void }) {
           <button className="btn btn-ghost" onClick={() => { setSlots([]); setCur([]) }}>Clear</button>
           <button className="btn" onClick={save}>Save</button>
           <span className="muted">{info} · {slots.length} bays</span>
+        </div>
+        <div className="bay-type-list" aria-label="Bay types">
+          {slots.map((s, i) => <label key={s.id + i}>{s.id}<select aria-label={`${s.id} type`} value={s.type}
+            onChange={e => setSlots(all => all.map((b, j) => j === i ? { ...b, type: e.target.value as BayType } : b))}>
+            <option value="standard">Standard</option><option value="accessible">Accessible</option>
+            <option value="ev">EV charging</option><option value="reserved">Reserved</option>
+          </select></label>)}
         </div>
         <div className="ed-canvas-wrap">{img ? <canvas ref={cv} onClick={click} /> : <div className="empty tall">Loading frame…</div>}</div>
       </div>

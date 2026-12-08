@@ -17,7 +17,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return data as T
 }
 
-export function upload(file: File, onProgress: (p: number) => void): Promise<any> {
+export function upload(file: File, onProgress: (p: number) => void, query = ''): Promise<any> {
   return token().then(t => new Promise((resolve, reject) => {
     const fd = new FormData()
     fd.append('video', file)
@@ -30,7 +30,7 @@ export function upload(file: File, onProgress: (p: number) => void): Promise<any
       } catch { reject(new Error('Upload failed')) }
     }
     x.onerror = () => reject(new Error('Upload failed'))
-    x.open('POST', '/api/upload')
+    x.open('POST', `/api/upload${query}`)
     x.setRequestHeader('Authorization', `Bearer ${t}`)
     x.send(fd)
   }))

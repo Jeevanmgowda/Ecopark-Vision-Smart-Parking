@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Msg } from '../components/Widgets'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
@@ -43,13 +43,14 @@ function Tariff() {
 }
 
 function Simulation() {
-  const { state: st } = useLive()
+  const { state: st, cameraId } = useLive()
   const { member } = useAuth()
   const [arr, setArr] = useState<number | null>(null)
   const [spd, setSpd] = useState<number | null>(null)
   const [hour, setHour] = useState<number | null>(null)
   if (!st?.sim || member?.role !== 'owner') return null
-  const control = (b: object) => api('/api/control', { body: b }).catch(() => {})
+  const cameraQuery = cameraId ? `?camera_id=${encodeURIComponent(cameraId)}` : ''
+  const control = (b: object) => api(`/api/control${cameraQuery}`, { body: b }).catch(() => {})
   const commit = (b: object, clear: () => void) => { control(b); setTimeout(clear, 1200) }
   const h = hour ?? (st.sim.hour_override ?? -1)
   return (
@@ -138,6 +139,87 @@ function Team() {
   )
 }
 
+function Cameras() {
+  const { member } = useAuth()
+  const { cameras, cameraId, setCameraId, refreshCameras } = useLive()
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<M>(null)
+  if (member?.role !== 'owner') return null
+  const add = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setMsg(null)
+    try {
+      const cam = await api<{ id: string }>('/api/cameras', { body: { name: name.trim(), source_spec: { kind: 'sim' }, active: true } })
+      await refreshCameras(); setCameraId(cam.id); setName(''); setMsg({ ok: true, text: 'Camera added' })
+    } catch (err) { setMsg({ ok: false, text: (err as Error).message }) }
+    setBusy(false)
+  }
+  const remove = async (id: string) => {
+    try { await api(`/api/cameras/${id}`, { method: 'DELETE' }); await refreshCameras(); setMsg({ ok: true, text: 'Camera removed' }) }
+    catch (err) { setMsg({ ok: false, text: (err as Error).message }) }
+  }
+  return <div className="card">
+    <div className="card-head"><h2>Cameras</h2><span className="muted">{cameras.length} configured</span></div>
+    <ul className="team">{cameras.map(c => <li key={c.id}>
+      <div className="t-who"><b>{c.name}</b><span>{c.status}</span></div>
+      {cameraId !== c.id && <button className="btn btn-ghost btn-sm" onClick={() => setCameraId(c.id)}>Select</button>}
+      {cameras.length > 1 && <button className="btn btn-ghost btn-sm" onClick={() => remove(c.id)}>Remove</button>}
+    </li>)}</ul>
+    <form className="row" onSubmit={add}>
+      <label className="field" style={{ flex: 1 }}>New camera name<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label>
+      <button className="btn" disabled={busy || !name.trim()}>{busy ? 'Adding…' : 'Add demo camera'}</button>
+    </form>
+    <Msg m={msg} />
+  </div>
+}
+
+function Operations() {
+  const { member } = useAuth()
+  const owner = member?.role === 'owner'
+  const [alerts, setAlerts] = useState<{ id: number; kind: string; level: string; message: string; acknowledged: boolean; created_at?: string }[]>([])
+  const [audit, setAudit] = useState<{ id: number; action: string; actor_email?: string; detail?: Record<string, unknown>; created_at: string }[]>([])
+  const [prefs, setPrefs] = useState<Record<string, boolean>>({ lot_full: true, camera_offline: true, low_accuracy: true, email_enabled: false })
+  const [msg, setMsg] = useState<M>(null)
+  const load = useCallback(() => {
+    api<typeof alerts>('/api/alerts').then(setAlerts).catch(() => {})
+    api<typeof prefs>('/api/alerts/prefs').then(p => setPrefs(v => ({ ...v, ...p }))).catch(() => {})
+    if (owner) api<typeof audit>('/api/audit_logs').then(setAudit).catch(() => {})
+  }, [owner])
+  useEffect(() => { load() }, [load])
+  const savePref = async (key: string, value: boolean) => {
+    const next = { ...prefs, [key]: value }
+    setPrefs(next)
+    try { await api('/api/alerts/prefs', { method: 'PUT', body: { [key]: value } }); setMsg({ ok: true, text: 'Alert preferences saved' }) }
+    catch (e) { setPrefs(prefs); setMsg({ ok: false, text: (e as Error).message }) }
+  }
+  const acknowledge = async (id: number) => {
+    try { await api(`/api/alerts/${id}/ack`, { method: 'POST', body: {} }); setAlerts(a => a.map(x => x.id === id ? { ...x, acknowledged: true } : x)) }
+    catch (e) { setMsg({ ok: false, text: (e as Error).message }) }
+  }
+  return <>
+    <div className="card">
+      <div className="card-head"><h2>Alerts</h2><button className="btn btn-ghost btn-sm" onClick={load}>Refresh</button></div>
+      {owner && <div className="form">
+        {(['lot_full', 'camera_offline', 'low_accuracy', 'email_enabled'] as const).map(k => <label className="check-row" key={k}>
+          <input type="checkbox" checked={!!prefs[k]} disabled={!owner} onChange={e => savePref(k, e.target.checked)} />
+          <span>{({ lot_full: 'Lot full', camera_offline: 'Camera offline', low_accuracy: 'Low detection accuracy', email_enabled: 'Email notifications' })[k]}</span>
+        </label>)}
+      </div>}
+      <ul className="alerts">{alerts.length ? alerts.map(a => <li key={a.id} className={a.level}>
+        <span><b>{a.kind.replaceAll('_', ' ')}</b> · {a.message}</span>
+        {!a.acknowledged && owner && <button className="btn btn-ghost btn-sm" onClick={() => acknowledge(a.id)}>Acknowledge</button>}
+        {a.acknowledged && <span className="muted">Acknowledged</span>}
+      </li>) : <li className="muted">No recorded alerts</li>}</ul>
+      <Msg m={msg} />
+    </div>
+    {owner && <div className="card wide"><div className="card-head"><h2>Owner activity</h2></div>
+      <div className="table-wrap"><table className="tbl"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Details</th></tr></thead>
+        <tbody>{audit.map(a => <tr key={a.id}><td>{a.created_at ? new Date(a.created_at).toLocaleString() : '—'}</td><td>{a.actor_email || 'Owner'}</td><td>{a.action}</td><td>{JSON.stringify(a.detail || {})}</td></tr>)}
+          {!audit.length && <tr><td colSpan={4} className="muted">No recorded owner changes</td></tr>}</tbody></table></div>
+    </div>}
+  </>
+}
+
 export default function Settings() {
-  return <section className="page"><div className="grid g-3"><Tariff /><Simulation /><Account /><Team /></div></section>
+  return <section className="page"><div className="grid g-3"><Tariff /><Simulation /><Account /><Team /><Cameras /><Operations /></div></section>
 }
