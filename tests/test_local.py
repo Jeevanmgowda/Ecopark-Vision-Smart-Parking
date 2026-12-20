@@ -1,0 +1,164 @@
+import time
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from backend import local
+from backend.parking import Parking
+
+
+def test_priority():
+    store = Parking(":memory:")
+    bays = [{"id": "A", "state": "free"}, {"id": "B", "state": "occupied"}]
+    store.act("live", "one", "reserve", "A", 1, ["A"], 15)
+    bays[0]["state"] = "occupied"
+    assert not store.sync("live", bays, 2)
+    assert store.active("live")[0]["state"] == "conflict"
+    store.act("live", "one", "replace", "", 3, [], 15)
+    assert not store.sync("live", bays, 4)
+    bays[1]["state"] = "free"
+    assert not store.sync("live", bays, 5)
+    assert store.active("live")[0]["state"] == "offer"
+    store.act("live", "one", "accept", "B", 6, [], 15)
+    assert store.active("live")[0]["expires"] == 901
+    assert store.sync("live", bays, 901) == ["B"]
+    assert not store.sync("live", bays, 902, False)
+    with pytest.raises(HTTPException):
+        store.act("live", "one", "check", "", 903, [], 15, valid_code=True)
+
+
+def test_local_service(monkeypatch, tmp_path):
+    monkeypatch.setattr(local, "DATA", tmp_path)
+    with TestClient(local.app, headers={"X-Eco": "1"}) as c:
+
+        def act(a, v="", **kw):
+            return c.post("/local/action", json=dict(action=a, value=v, **kw))
+
+        def snapshot():
+            return c.get("/local/state").json()
+
+        first = snapshot()["free"][0]
+        assert act("reserve", first).is_success
+        guest = c.cookies.get("eco")
+        assert first not in snapshot()["free"]
+        assert act("reset").status_code == 403
+        c.cookies.clear()
+        assert act("reserve", first).status_code == 409
+        assert act(
+            "register", email="test@test.org", name="Test", password="Testing123"
+        ).is_success
+        assert not snapshot()["booking"]
+        assert act("reserve", snapshot()["free"][0]).is_success
+        key = snapshot()["booking"]["pass"]
+        assert act("redeem", key).status_code == 403
+        assert act("logout").is_success
+        c.cookies.set("eco", guest)
+        assert act("check", "wrong").status_code == 400
+        code = c.get("/local/state?display=true").json()["code"]
+        assert act("check", code).is_success
+        assert act("check", code).status_code == 409
+        c.cookies.clear()
+        assert act(
+            "login", email="admin", password=(tmp_path / "local-admin.txt").read_text()
+        ).is_success
+        assert act("redeem", key).is_success
+        assert act("redeem", key).status_code == 409
+        assert act("weather", "rain").is_success
+        assert c.get("/local/animation").json()["weather"] == "rain"
+        assert act("reset").is_success
+        assert not snapshot()["active"]
+        assert c.post(
+            "/local/source",
+            json={
+                "action": "video",
+                "value": "camera_demo_ufpr05_sunny_2013-04-09.mp4",
+            },
+        ).is_success
+        for _ in range(100):
+            data = c.get("/local/state?lot=replay").json()
+            if data["fresh"]:
+                break
+            time.sleep(0.2)
+        assert data["fresh"] and len(data["bays"]) == 40
+        assert data["feed"]["method"] == "ensemble"
+        assert c.get("/local/frame").content[:2] == bytes([255, 216])
+
+
+def test_simulated_conflict_and_departure(monkeypatch, tmp_path):
+    monkeypatch.setattr(local, "DATA", tmp_path)
+    with TestClient(local.app, headers={"X-Eco": "1"}) as c:
+
+        def act(a, v="", **kw):
+            r = c.post("/local/action", json=dict(action=a, value=v, **kw))
+            assert r.is_success, r.text
+
+        def snap():
+            return c.get("/local/state").json()
+
+        def watch(expected):
+            for i in range(140):
+                p = snap()["booking"]
+                if (p or {}).get("state") == expected:
+                    return p
+                time.sleep(0.15)
+            pytest.fail(f"Expected {expected}, got {p}")
+
+        act("login", email="admin", password=(tmp_path / "local-admin.txt").read_text())
+        act("speed", "3")
+        time.sleep(3)
+        first = snap()["free"][0]
+        act("reserve", first)
+        time.sleep(0.25)
+        assert c.get("/local/animation").json()["metrics"]["availableSlots"] == len(
+            snap()["free"]
+        )
+        act("bay", first)
+        watch("conflict")
+        act("replace")
+        other = watch("offer")["bay"]
+        assert other != first
+        act("accept", other)
+        act("check", c.get("/local/state?display=true").json()["code"])
+        act("bay", other)
+        watch("parked")
+        act("bay", other)
+        watch(None)
+        assert snap()["history"][0]["state"] == "completed"
+
+
+def test_separate_dashboards(monkeypatch, tmp_path):
+    monkeypatch.setattr(local, "DATA", tmp_path)
+    with TestClient(local.app, headers={"X-Eco": "1"}) as c:
+
+        def post(a, value="", **values):
+            return c.post("/local/action", json=dict(action=a, value=value, **values))
+
+        def state():
+            return c.get("/local/state").json()
+
+        email = "attendant@example.org"
+        credentials = {"email": email, "password": "Shift-user-12"}
+        assert post("register", name="Attendant", **credentials).is_success
+        assert "active" not in state()
+        assert post("staff", "staff", email=email).status_code == 403
+        assert post("logout").is_success
+        assert post(
+            "login", email="admin", password=(tmp_path / "local-admin.txt").read_text()
+        ).is_success
+        assert post("staff", "staff", email=email).is_success
+        assert post("reserve", state()["free"][0]).is_success
+        code = state()["booking"]["pass"]
+        assert post("logout").is_success
+        assert post("login", **credentials).is_success
+        s = state()
+        assert s["role"] == "staff" and s["active"] and "staff" not in s
+        assert "pass" not in s["active"][0]
+        assert c.get("/local/animation").status_code == 403
+        assert c.get("/local/frame").status_code == 403
+        assert post("minutes", "90").status_code == 403
+        assert post("reset").status_code == 403
+        assert post("redeem", code).is_success
+        assert "active" not in c.get("/local/state?display=true").json()
+        assert post("logout").is_success
+        assert "active" not in state()
