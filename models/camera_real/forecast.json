@@ -1,0 +1,134 @@
+{
+  "PUCPR": {
+    "15": {
+      "samples": [
+        209,
+        68,
+        87
+      ],
+      "validation": [
+        2.324,
+        5.103
+      ],
+      "test": [
+        3.483,
+        4.736
+      ],
+      "choice": "persistence",
+      "validation_start": "2012-10-16",
+      "test_start": "2012-10-29"
+    },
+    "30": {
+      "samples": [
+        51,
+        22,
+        18
+      ],
+      "validation": [
+        3.591,
+        12.545
+      ],
+      "test": [
+        1.944,
+        5.444
+      ],
+      "choice": "persistence",
+      "validation_start": "2012-10-16",
+      "test_start": "2012-10-29"
+    },
+    "60": {
+      "samples": [
+        281,
+        82,
+        96
+      ],
+      "validation": [
+        7.732,
+        6.354
+      ],
+      "test": [
+        14.833,
+        10.76
+      ],
+      "choice": "boosting",
+      "validation_start": "2012-10-16",
+      "test_start": "2012-10-29"
+    }
+  },
+  "UFPR04": {
+    "15": {
+      "samples": [
+        217,
+        63,
+        86
+      ],
+      "validation": [
+        0.54,
+        1.365
+      ],
+      "test": [
+        0.651,
+        0.802
+      ],
+      "choice": "persistence",
+      "validation_start": "2012-12-27",
+      "test_start": "2013-01-18"
+    },
+    "60": {
+      "samples": [
+        379,
+        97,
+        158
+      ],
+      "validation": [
+        1.629,
+        3.495
+      ],
+      "test": [
+        1.209,
+        1.348
+      ],
+      "choice": "persistence",
+      "validation_start": "2012-12-27",
+      "test_start": "2013-01-18"
+    }
+  },
+  "UFPR05": {
+    "15": {
+      "samples": [
+        271,
+        74,
+        89
+      ],
+      "validation": [
+        1.919,
+        1.919
+      ],
+      "test": [
+        1.91,
+        2.056
+      ],
+      "choice": "persistence",
+      "validation_start": "2013-03-18",
+      "test_start": "2013-04-10"
+    },
+    "60": {
+      "samples": [
+        493,
+        139,
+        167
+      ],
+      "validation": [
+        5.41,
+        2.683
+      ],
+      "test": [
+        5.629,
+        5.719
+      ],
+      "choice": "boosting",
+      "validation_start": "2013-03-18",
+      "test_start": "2013-04-10"
+    }
+  }
+}

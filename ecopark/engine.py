@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 from . import load_config, path
-from .ai_model import OccupancyForecaster, SlotClassifiers, direction_hint, recommend_slot
+from .ai_model import OccupancyForecaster, SlotClassifiers, direction_hint
 from .calibrate import calibrate
 from .camera import PiCameraSource, PKLotReplaySource, VideoSource, pklot_lots
 from .detector import TemporalSmoother, ThresholdDetector, slot_patches
@@ -124,7 +124,7 @@ class Engine:
         except Exception as e:
             traceback.print_exc()
             self._set_status("initializing", f"Model training failed: {e}")
-        self.clf = SlotClassifiers()
+        self.clf = SlotClassifiers(self.cfg.get("model_directory"))
         self.forecaster = OccupancyForecaster()
         if not self.forecaster.models:
             self._set_status("initializing", "Training occupancy forecaster on 21 simulated days ...")
@@ -379,11 +379,15 @@ class Engine:
                         probs["cnn"] = p
                 w = self.cfg["ensemble_weights"]
                 num = sum(w[k] * probs[k] for k in probs)
-                probs["ensemble"] = num / sum(w[k] for k in probs)
+                den = sum(w[k] for k in probs)
+                if den:
+                    probs["ensemble"] = num / den
             method = self.method if self.method in probs else "threshold"
             p_active = probs.get(method, np.zeros(0))
-            raw_pred = [int(v > 0.5) for v in p_active]
-            shown = self.debouncer.update(p_active) if n else []
+            cutoff = self.cfg.get("ensemble_threshold", 0.5)
+            decision = cutoff if method == "ensemble" else 0.5
+            raw_pred = [int(v > decision) for v in p_active]
+            shown = self.debouncer.update(np.clip(p_active - decision + 0.5, 0, 1)) if n else []
 
             # ---------------- ground truth & live accuracy
             truth = None
@@ -394,7 +398,7 @@ class Engine:
                     for pr, t in zip(pv, truth):
                         if t is None:
                             continue
-                        pr = int(pr > 0.5)
+                        pr = int(pr > (cutoff if m == "ensemble" else 0.5))
                         c["tp" if pr and t else "fp" if pr else "fn" if t else "tn"] += 1
 
             free = n - sum(shown)
@@ -403,10 +407,10 @@ class Engine:
             # ---------------- guidance
             # guide only to bays that are free in the debounced AND the instantaneous prediction
             order = sorted([i for i in range(n) if not shown[i] and not raw_pred[i]
-                            and slots[i].get("type", "standard") not in ("accessible", "ev", "reserved")],
+                            and slots[i].get("type", "standard") == "standard"],
                            key=lambda i: math.dist(centroid(slots[i]["poly"]), self.entrance))
             self.reco_order = list(order)
-            rec, _ = recommend_slot(slots, [bool(shown[i] or raw_pred[i]) for i in range(n)], self.entrance)
+            rec = order[0] if order else None
             rec_info = None
             if rec is not None:
                 rec_info = {"index": rec, "id": slots[rec]["id"],
@@ -493,6 +497,7 @@ class Engine:
 
             self.state = {
                 "status": self.status, "status_msg": self.status_msg,
+                "observed": self.last_frame_ts, "eligible": [slots[i]["id"] for i in order],
                 "source": dict(self.source), "clock": clock, "paused": self.paused,
                 "method": method, "method_labels": METHOD_LABELS,
                 "methods_available": [m for m in METHODS if m in probs] or ["threshold"],
@@ -606,7 +611,7 @@ class Engine:
             pts = np.round(np.asarray(s["poly"], np.float32)).astype(np.int32)
             col = (60, 60, 235) if shown[i] else (80, 220, 80)
             thick = 2
-            if i == rec:
+            if i == rec and not self.cfg.get("local"):
                 col, thick = (0, 220, 255), 4
             cv2.polylines(vis, [pts], True, col, thick, cv2.LINE_AA)
             cx, cy = map(int, centroid(s["poly"]))
@@ -615,11 +620,12 @@ class Engine:
             cv2.putText(vis, label, (cx - 28, cy), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 1, cv2.LINE_AA)
             if truth is not None and truth[i] is not None and truth[i] != shown[i]:
                 cv2.drawMarker(vis, (cx, cy + 16), (0, 0, 255), cv2.MARKER_TILTED_CROSS, 14, 2)
-        if rec is not None:
+        if rec is not None and not self.cfg.get("local"):
             ex, ey = map(int, self.entrance)
             cx, cy = map(int, centroid(slots[rec]["poly"]))
             cv2.arrowedLine(vis, (ex + 10, ey), (cx, cy), (0, 220, 255), 3, cv2.LINE_AA, tipLength=0.04)
-        bar = f"{clock}  |  FREE {free}/{n}  |  {METHOD_LABELS.get(method, method)}"
+        label = "EMPTY" if self.cfg.get("local") else "FREE"
+        bar = f"{clock}  |  {label} {free}/{n}  |  {METHOD_LABELS.get(method, method)}"
         if meta.get("weather"):
             bar += f"  |  {meta['weather']}"
         cv2.rectangle(vis, (0, 0), (vis.shape[1], 26), (20, 20, 20), -1)

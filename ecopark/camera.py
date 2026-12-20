@@ -31,12 +31,14 @@ class VideoSource:
         self.skip = max(1, int(round(fps / target_fps))) if (fps and not self.live) else 1
         self.frame_idx = 0
         self.ref_polys, self.truth_frames = None, None
+        self.metadata = {}
         side = os.path.splitext(str(src))[0] + ".truth.json"
         if os.path.exists(side):
             with open(side, "r", encoding="utf-8") as f:
                 d = json.load(f)
             self.ref_polys = d["polys"]
             self.truth_frames = d["truth"]
+            self.metadata = d.get("meta", {})
 
     def read(self):
         frame = None
@@ -56,7 +58,12 @@ class VideoSource:
         if self.truth_frames is not None:
             i = min(self.frame_idx - 1, len(self.truth_frames) - 1)
             truth = self.truth_frames[i]
-        return frame, truth, {"frame": self.frame_idx}
+        info = {"frame": self.frame_idx}
+        photos = self.metadata.get("source_photos", [])
+        idx = (self.frame_idx - 1) // max(1, self.metadata.get("frames_per_photo", 1))
+        if idx < len(photos):
+            info.update(file=photos[idx], lot=self.metadata.get("lot"))
+        return frame, truth, info
 
     def close(self):
         self.cap.release()

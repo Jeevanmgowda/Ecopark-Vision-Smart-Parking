@@ -13,15 +13,16 @@ from .layout import centroid
 class SlotClassifiers:
     """Loads Model A (HOG + calibrated linear SVM) and Model B (tiny CNN exported to ONNX, run via cv2.dnn)."""
 
-    def __init__(self):
+    def __init__(self, directory=None):
+        self.directory = directory or path("models")
         self.svm = None
         self.cnn = None
         self.reload()
 
     def reload(self):
-        fp = path("models", "hog_svm.joblib")
+        fp = os.path.join(self.directory, "hog_svm.joblib")
         self.svm = joblib.load(fp) if os.path.exists(fp) else None
-        op = path("models", "cnn.onnx")
+        op = os.path.join(self.directory, "cnn.onnx")
         self.cnn = None
         if os.path.exists(op):
             try:
@@ -130,7 +131,7 @@ def recommend_slot(slots, occupied, entrance, preferred_type="standard"):
         general = [i for i in free_idx if slots[i].get("type", "standard") not in ("accessible", "ev", "reserved")]
         if general:
             return _nearest(general)
-    return _nearest(free_idx)
+    return None, None
 
 
 def direction_hint(slot_poly, entrance, frame_h):

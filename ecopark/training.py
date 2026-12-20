@@ -662,6 +662,8 @@ def run_training(include_sim=True, sim_frames=400, epochs=6, test_groups=None, v
     os.makedirs(REPORTS, exist_ok=True)
     X, y, g, w = load_dataset(include_sim=include_sim, sim_frames=sim_frames)
     tr, va, te = split_train_val_test(g, test_groups=test_groups, val_groups=val_groups)
+    if not len(va) or not len(tr) or not len(te) or np.intersect1d(va, te).size:
+        raise ValueError("Provide separate non-empty training, validation and test groups.")
     X_tr, y_tr, g_tr = X[tr], y[tr], g[tr]
     if include_sim:
         Xa, ya = _synthetic_aerial_patches(n=4000, seed=42)
@@ -738,7 +740,7 @@ def run_training(include_sim=True, sim_frames=400, epochs=6, test_groups=None, v
         except ImportError:
             log("[CNN] torch not installed - skipping Model B")
 
-    wts, ens_thr, val_acc = tune_ensemble(probs_va if len(va) else probs_te, y[va] if len(va) else y[te])
+    wts, ens_thr, val_acc = tune_ensemble(probs_va, y[va])
     num = sum(wts[k] * v for k, v in probs_te.items() if k in wts)
     den = sum(wts[k] for k in probs_te if k in wts) or 1.0
     p_ens = (num / den > ens_thr).astype(int)
