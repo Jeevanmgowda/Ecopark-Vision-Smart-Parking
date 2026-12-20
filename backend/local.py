@@ -15,6 +15,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import cv2
 import joblib
@@ -31,6 +32,7 @@ from ecopark.storage import Store
 from . import preferences as prefs
 from .parking import ACTIVE, Parking, require
 from .postgres import configured_url
+from .security import browser_headers, camera_url, session_key, video_signature
 
 ROOT = Path(path())
 DATA = ROOT / "data"
@@ -57,6 +59,15 @@ class Lot:
         self.config = prefs.initialize(self.store)
         self.db = self.store.db
         self.rows = self.store.rows
+        with self.store.transaction():
+            self.db.execute("DELETE FROM tokens WHERE expiry<=?", (time.time(),))
+            for row in self.rows(
+                "SELECT token FROM tokens WHERE token NOT LIKE ?", "sha256:%"
+            ):
+                self.db.execute(
+                    "UPDATE tokens SET token=? WHERE token=?",
+                    (session_key(row["token"]), row["token"]),
+                )
         if not self.rows("SELECT 1 FROM accounts WHERE role='admin'"):
             password = secrets.token_urlsafe(12)
             with self.store.transaction():
@@ -350,7 +361,15 @@ class Lot:
 async def lifespan(app):
     global site
 
-    app.state.public_url = os.getenv("ECOPARK_PUBLIC_URL", "")
+    app.state.public_url = os.getenv("ECOPARK_PUBLIC_URL", "").rstrip("/")
+    backend = (
+        os.getenv("ECOPARK_BACKEND_URL", "").rstrip("/")
+        if app.state.public_url.startswith("https://")
+        else ""
+    )
+    app.state.hosts = {
+        urlsplit(origin).netloc for origin in (app.state.public_url, backend) if origin
+    }
     site = Lot()
     try:
         yield
@@ -358,9 +377,14 @@ async def lifespan(app):
         site.running = False
         site.thread.join(timeout=3)
         with lock:
-            site.worker.terminate()
-            site.worker.wait(timeout=5)
-            site.db.close()
+            try:
+                # EOF lets the worker finish normally and drains both pipes.
+                site.worker.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                site.worker.kill()
+                site.worker.communicate(timeout=15)
+            finally:
+                site.db.close()
         if site.engine:
             site.engine.stop()
 
@@ -370,8 +394,8 @@ site = None
 
 
 def identity(request):
-    token = request.cookies.get(site.cookie, "")
-    if not token:
+    token = session_key(request.cookies.get(site.cookie, ""))
+    if site.cookie not in request.cookies:
         return "", "guest"
     rows = site.rows(
         "SELECT owner,role FROM tokens LEFT JOIN accounts ON owner=email WHERE token=? AND expiry>?",
@@ -390,15 +414,30 @@ def gate(request, roles=("admin",)):
 def issue(response, owner):
     token = secrets.token_urlsafe(32)
     site.db.execute(
-        "INSERT INTO tokens VALUES(?,?,?)", (token, owner, time.time() + 86400 * 7)
+        "INSERT INTO tokens VALUES(?,?,?)",
+        (session_key(token), owner, time.time() + 86400 * 7),
     )
     response.set_cookie(
-        site.cookie, token, httponly=True, samesite="strict", max_age=86400 * 7
+        site.cookie,
+        token,
+        secure=app.state.public_url.startswith("https://"),
+        httponly=True,
+        samesite="strict",
+        max_age=86400 * 7,
     )
 
 
 def limit(request, key):
     now = time.time()
+    if len(attempts) >= 4096:
+        for address in list(attempts):
+            if not attempts[address] or now - attempts[address][-1] > 60:
+                del attempts[address]
+        require(
+            (request.client.host, key) in attempts or len(attempts) < 4096,
+            "Try again later.",
+            429,
+        )
     q = attempts[(request.client.host, key)]
     while q and now - q[0] > 60:
         q.popleft()
@@ -417,12 +456,42 @@ async def database_unavailable(request, exc):
 
 @app.middleware("http")
 async def protect(request, call_next):
-    if request.method == "POST" and request.headers.get("X-Eco") != "1":
-        return Response(status_code=403)
+    expected = request.app.state.public_url.rstrip("/")
+    if expected and request.headers.get("host") not in request.app.state.hosts:
+        return Response(status_code=400)
+    if request.method == "POST":
+        origin = request.headers.get("origin")
+        if request.headers.get("X-Eco") != "1" or (
+            origin and origin != (expected or str(request.base_url).rstrip("/"))
+        ):
+            return Response(status_code=403)
+        length = request.headers.get("content-length", "")
+        if (
+            not length.isdecimal()
+            or len(length) > 10
+            or "transfer-encoding" in request.headers
+        ):
+            return Response(status_code=411)
+        upload_path = request.url.path == "/local/upload"
+        if int(length) > (250_065_536 if upload_path else 131072):
+            return Response(status_code=413)
+        if upload_path:
+
+            def authorize_upload():
+                with lock:
+                    gate(request)
+                    limit(request, "upload")
+
+            from starlette.concurrency import run_in_threadpool
+
+            try:
+                await run_in_threadpool(authorize_upload)
+            except HTTPException as exc:
+                return Response(status_code=exc.status_code)
     result = await call_next(request)
     if request.url.path.startswith("/local/"):
         result.headers["Cache-Control"] = "no-store"
-    return result
+    return browser_headers(result)
 
 
 @app.get("/local/state")
@@ -436,14 +505,22 @@ def state(request: Request, lot: str = "demo", display: bool = False):
                 k: data[k]
                 for k in ("bays", "free", "now", "fresh", "used", "lot", "config")
             }
-            data.update(
-                code=site.code, until=site.until, base=request.app.state.public_url
-            )
+            if (
+                not app.state.public_url.startswith("https://")
+                and request.client.host in ("127.0.0.1", "::1")
+            ) or identity(request)[1] in (
+                "admin",
+                "staff",
+            ):
+                data.update(
+                    code=site.code, until=site.until, base=request.app.state.public_url
+                )
         return data
 
 
 class Action(BaseModel):
-    action: str
+    model_config = {"extra": "forbid"}
+    action: str = Field(max_length=40)
     lot: str = "demo"
     value: str = Field("", max_length=512)
     name: str = Field("", max_length=64)
@@ -467,12 +544,11 @@ def action(body: Action, request: Request, response: Response):
                 site.store.account(email, body.password, body.name.strip())
             else:
                 user = site.rows("SELECT * FROM accounts WHERE email=?", email)
+                candidate = site.store.digest(
+                    body.password, user[0]["salt"] if user else "0" * 32
+                )
                 require(
-                    user
-                    and secrets.compare_digest(
-                        user[0]["digest"],
-                        site.store.digest(body.password, user[0]["salt"]),
-                    ),
+                    user and secrets.compare_digest(user[0]["digest"], candidate),
                     "Invalid account or password.",
                     401,
                 )
@@ -487,13 +563,13 @@ def action(body: Action, request: Request, response: Response):
                     )
             site.db.execute(
                 "DELETE FROM tokens WHERE token=? OR expiry<=?",
-                (request.cookies.get(site.cookie, ""), now),
+                (session_key(request.cookies.get(site.cookie, "")), now),
             )
             issue(response, email)
         elif a == "logout":
             site.db.execute(
                 "DELETE FROM tokens WHERE token=?",
-                (request.cookies.get(site.cookie, ""),),
+                (session_key(request.cookies.get(site.cookie, "")),),
             )
             response.delete_cookie(site.cookie)
         elif a == "profile":
@@ -512,6 +588,7 @@ def action(body: Action, request: Request, response: Response):
             "release",
         ):
             if a == "reserve":
+                limit(request, "reserve")
                 require(
                     site.config.accepting,
                     "The administrator has paused new reservations.",
@@ -546,10 +623,13 @@ def action(body: Action, request: Request, response: Response):
                 site.db.execute("UPDATE settings SET minutes=?", (int(v),))
             elif a == "staff":
                 require(v in ("driver", "staff"), "Invalid role")
-                site.db.execute(
-                    "UPDATE accounts SET role=? WHERE email=? AND role!='admin'",
-                    (v, email),
+                updated = site.db.execute(
+                    "UPDATE accounts SET role=? WHERE email=? AND role!='admin' AND role<>?",
+                    (v, email, v),
                 )
+                if updated.rowcount:
+                    site.db.execute("DELETE FROM tokens WHERE owner=?", (email,))
+                    site.db.execute("DELETE FROM recovery WHERE email=?", (email,))
             elif a == "method":
                 require(
                     site.engine and v in ("ensemble", "cnn", "hog_svm", "threshold"),
@@ -579,7 +659,7 @@ def security(request: Request, response: Response, body: prefs.SecurityForm):
         if body.action == "sessions":
             site.db.execute(
                 "DELETE FROM tokens WHERE owner=? AND token<>?",
-                (owner, request.cookies[site.cookie]),
+                (owner, session_key(request.cookies[site.cookie])),
             )
             return {"message": "Signed out other devices."}
         prefs.verify(site.store, owner, body.current)
@@ -704,6 +784,12 @@ def upload(request: Request, video: UploadFile):
         "Select a video up to 250 MB.",
         400,
     )
+    require(
+        video_signature(video.file.read(12), suffix),
+        "Unsupported video container.",
+        400,
+    )
+    video.file.seek(0)
     dest = VIDEOS / ("upload_" + secrets.token_hex(6) + suffix)
     with dest.open("xb") as out:
         shutil.copyfileobj(video.file, out)
@@ -744,17 +830,17 @@ def source(request: Request, body: Action):
                 and Path(v).suffix.lower() in (".mp4", ".mov", ".mkv", ".webm", ".avi"),
                 "Invalid video.",
             )
-            require((VIDEOS / v).is_file(), "Video missing.")
+            require(
+                (VIDEOS / v).is_file()
+                and (VIDEOS / v).resolve().parent == VIDEOS.resolve(),
+                "Video missing.",
+            )
             spec["path"] = str(VIDEOS / v)
         elif kind == "webcam":
             require(v.isdigit() and int(v) < 20, "Invalid camera number.")
             spec["index"] = int(v)
         elif kind == "url":
-            require(
-                v.startswith(("rtsp://", "https://", "http://")),
-                "Provide an RTSP or HTTP stream.",
-            )
-            spec["url"] = v
+            spec["url"] = camera_url(v)
         elif kind == "dataset":
             require(v in ("UFPR04", "UFPR05", "PUCPR"), "Invalid camera.")
             spec["lot"] = v

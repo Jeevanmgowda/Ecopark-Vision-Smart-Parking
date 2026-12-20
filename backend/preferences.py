@@ -21,10 +21,12 @@ class Preferences(BaseModel):
 
 
 class SiteForm(Preferences):
+    model_config = {"extra": "forbid"}
     minutes: int = Field(15, ge=1, le=120)
 
 
 class SecurityForm(BaseModel):
+    model_config = {"extra": "forbid"}
     action: str
     email: str = Field("", max_length=120)
     password: str = Field("", max_length=128)

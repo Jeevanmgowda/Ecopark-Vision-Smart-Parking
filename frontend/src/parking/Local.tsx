@@ -737,6 +737,7 @@ function Entrance({ s }: { s: Snapshot }) {
           )}
         </div>
         <section className="center">
+          {s.code ? <>
           <Code
             value={
               (s.base || location.origin) + link("/driver") + "#check=" + s.code
@@ -746,6 +747,7 @@ function Entrance({ s }: { s: Snapshot }) {
           <h2>Check in at the gate</h2>
           <b>{s.code}</b>
           <p>Code refreshes in {countdown(s.until - s.now)}</p>
+          </> : <><h2>Check in at the entrance</h2><a href={link("/staff")}>Staff sign-in to enable the gate code</a></>}
         </section>
       </div>
     </main>

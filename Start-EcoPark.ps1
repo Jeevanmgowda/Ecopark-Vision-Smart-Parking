@@ -42,4 +42,4 @@ if ($Postgres) {
     Write-Host 'Offline mode. Initial admin password in data/local-admin.txt.'
 }
 Write-Host 'Press Ctrl+C to stop.'
-& $python -m uvicorn backend.local:app --host $hostIP --port $Port --no-access-log
+& $python -m uvicorn backend.local:app --host $hostIP --port $Port --no-access-log --no-proxy-headers

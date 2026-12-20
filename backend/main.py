@@ -25,6 +25,7 @@ from ecopark import path
 from ecopark.camera import pklot_lots
 from ecopark.engine import Engine, uploads_dir
 from . import settings
+from .security import camera_url, video_signature
 from .auth import member_cache_invalidate, member_for, require_member, require_owner, user_headers
 from .supa import Supabase, SupabaseLayouts, SupabaseStore, UserAlreadyExistsError
 
@@ -98,9 +99,10 @@ async def lifespan(_app: FastAPI):
             spec = cam.get("source_spec")
             if isinstance(spec, dict) and spec.get("kind") and spec.get("kind") != "sim":
                 try:
-                    eng.set_source(spec)
-                except Exception as exc:
-                    print(f"[camera] {cam['name']} source init failed: {exc}")
+                    saved = {k: v for k, v in spec.items() if k != "path"}
+                    eng.set_source(camera_spec(SourceSpec.model_validate(saved)))
+                except Exception:
+                    print("[camera] source unavailable or outside configured policy")
             eng.start()
             engines[cam["id"]] = eng
             cameras_meta[cam["id"]] = cam
@@ -120,7 +122,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="ParkSense AI API", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=settings.CORS_ORIGINS, allow_credentials=True,
+app.add_middleware(CORSMiddleware, allow_origins=[o for o in settings.CORS_ORIGINS if o not in ("*", "null")], allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 
 engine: Engine = None
@@ -140,7 +142,7 @@ def health():
     s = engine.store
     return {"ok": True, "engine": engine.status, "supabase": bool(sb),
             "write_errors": getattr(s, "errors", 0), "pending_writes": getattr(s, "pending", 0),
-            "last_error": getattr(s, "last_error", None)}
+            "last_error": "Storage unavailable" if getattr(s, "last_error", None) else None}
 
 
 @app.get("/api/me")
@@ -177,14 +179,32 @@ class TariffUpdate(BaseModel):
 
 
 class SourceSpec(BaseModel):
-    model_config = ConfigDict(extra="allow")
-    kind: str
+    model_config = ConfigDict(extra="forbid")
+    index: int | None = Field(default=None, ge=0, le=19)
+    kind: Literal["sim","webcam","url","video","picamera","dataset"]
     file: str | None = None
-    path: str | None = None
     lot: str | None = None
     weather: str | None = None
     camera_index: int | None = None
     url: str | None = None
+
+
+def camera_spec(spec):
+    payload = spec.model_dump(exclude_none=True)
+    kind = payload["kind"]
+    if kind == "url":
+        return {"kind": kind, "url": camera_url(spec.url)}
+    if kind == "video":
+        name = spec.file or ""
+        root = os.path.realpath(uploads_dir())
+        dest = os.path.realpath(os.path.join(root, name))
+        if (name != os.path.basename(name) or not name.lower().endswith(VIDEO_EXT)
+                or os.path.dirname(dest) != root or not os.path.isfile(dest)):
+            raise HTTPException(404, "video not found")
+        return {"kind": kind, "file": name, "path": dest}
+    if kind == "webcam":
+        return {"kind": kind, "index": spec.index if spec.index is not None else 0}
+    return {k: v for k, v in payload.items() if k in ("kind", "lot", "weather")}
 
 
 class LayoutSaveRequest(BaseModel):
@@ -330,7 +350,7 @@ def list_cameras(m=Depends(require_member)):
             "id": cid,
             "name": meta.get("name") or eng.camera_name or cid,
             "active": meta.get("active", True),
-            "source_spec": meta.get("source_spec") or eng.source,
+            "source_spec": {k: v for k, v in (meta.get("source_spec") or eng.source).items() if k in ("kind","file","lot","index")},
             "status": eng.status,
             "source": eng.source,
         })
@@ -340,7 +360,7 @@ def list_cameras(m=Depends(require_member)):
 @app.post("/api/cameras")
 def create_camera(body: CameraCreate, m=Depends(require_owner)):
     global engine
-    spec = body.source_spec.model_dump(exclude_none=True) if body.source_spec else {"kind": "sim"}
+    spec = camera_spec(body.source_spec) if body.source_spec else {"kind": "sim"}
     if sb and site:
         h = {"apikey": settings.SUPABASE_SECRET_KEY, "Content-Type": "application/json", "Prefer": "return=representation"}
         if settings.SUPABASE_SECRET_KEY.startswith("eyJ"):
@@ -401,18 +421,24 @@ _ticket_lock = threading.Lock()
 
 @app.websocket("/ws/state")
 async def ws_state(ws: WebSocket, camera_id: str | None = Query(default=None)):
+    origin = ws.headers.get("origin")
+    if "token" in ws.query_params or (origin and (origin == "null" or origin not in settings.CORS_ORIGINS)):
+        await ws.close(code=4403)
+        return
     await ws.accept()
-    tok = ws.query_params.get("token")
-    if not tok:
-        try:
-            raw = await asyncio.wait_for(ws.receive_text(), timeout=5.0)
-            msg = json.loads(raw)
-            tok = msg.get("token")
-            if not camera_id:
-                camera_id = msg.get("camera_id")
-        except (asyncio.TimeoutError, json.JSONDecodeError, WebSocketDisconnect, RuntimeError):
-            await ws.close(code=4401)
-            return
+    try:
+        raw = await asyncio.wait_for(ws.receive_text(), timeout=5.0)
+        if len(raw) > 16384:
+            raise ValueError
+        msg = json.loads(raw)
+        if not isinstance(msg, dict) or not isinstance(msg.get("token"), str) or not isinstance(msg.get("camera_id", ""), str):
+            raise ValueError
+        tok = msg["token"]
+        if not camera_id:
+            camera_id = msg.get("camera_id")
+    except (asyncio.TimeoutError, ValueError, WebSocketDisconnect, RuntimeError):
+        await ws.close(code=4401)
+        return
     m = await asyncio.to_thread(member_for, tok)
     if not m:
         await ws.close(code=4401)
@@ -543,12 +569,7 @@ def sources(camera_id: str | None = Query(default=None), m=Depends(require_membe
 @app.post("/api/source")
 def set_source(spec: SourceSpec, camera_id: str | None = Query(default=None), m=Depends(require_owner)):
     eng = _get_engine(camera_id)
-    payload = spec.model_dump(exclude_none=True)
-    if payload.get("kind") == "video":
-        name = os.path.basename(payload.get("file") or "")
-        payload["path"] = os.path.join(uploads_dir(), name)
-        if not os.path.exists(payload["path"]):
-            raise HTTPException(404, "video not found")
+    payload = camera_spec(spec)
     try:
         ok, msg = eng.set_source(payload)
     except Exception as e:
@@ -590,6 +611,11 @@ async def upload(video: UploadFile = File(...), camera_id: str | None = Query(de
         raise HTTPException(400, "unsupported video format")
     name, dest = _unique_upload_path(video.filename)
     max_bytes = settings.MAX_UPLOAD_MB * 1024 * 1024
+    if (video.size or 0) > max_bytes:
+        raise HTTPException(413, "Video too large")
+    if not video_signature(await video.read(12), os.path.splitext(name)[1].lower()):
+        raise HTTPException(400, "Unsupported video container")
+    await video.seek(0)
     total_bytes = 0
     try:
         with open(dest, "wb") as f:
@@ -605,7 +631,7 @@ async def upload(video: UploadFile = File(...), camera_id: str | None = Query(de
     except Exception as e:
         if os.path.exists(dest):
             os.remove(dest)
-        raise HTTPException(500, f"Upload failed: {e}")
+        raise HTTPException(500, "Upload failed") from e
 
     valid = await asyncio.to_thread(_validate_video_file, dest)
     if not valid:

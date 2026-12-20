@@ -30,7 +30,9 @@ def test_priority():
 
 def test_local_service(monkeypatch, tmp_path):
     monkeypatch.setattr(local, "DATA", tmp_path)
-    with TestClient(local.app, headers={"X-Eco": "1"}) as c:
+    with TestClient(
+        local.app, client=("127.0.0.1", 51000), headers={"X-Eco": "1"}
+    ) as c:
 
         def act(a, v="", **kw):
             return c.post("/local/action", json=dict(action=a, value=v, **kw))
@@ -87,7 +89,9 @@ def test_local_service(monkeypatch, tmp_path):
 
 def test_simulated_conflict_and_departure(monkeypatch, tmp_path):
     monkeypatch.setattr(local, "DATA", tmp_path)
-    with TestClient(local.app, headers={"X-Eco": "1"}) as c:
+    with TestClient(
+        local.app, client=("127.0.0.1", 51000), headers={"X-Eco": "1"}
+    ) as c:
 
         def act(a, v="", **kw):
             r = c.post("/local/action", json=dict(action=a, value=v, **kw))
@@ -129,7 +133,9 @@ def test_simulated_conflict_and_departure(monkeypatch, tmp_path):
 
 def test_separate_dashboards(monkeypatch, tmp_path):
     monkeypatch.setattr(local, "DATA", tmp_path)
-    with TestClient(local.app, headers={"X-Eco": "1"}) as c:
+    with TestClient(
+        local.app, client=("127.0.0.1", 51000), headers={"X-Eco": "1"}
+    ) as c:
 
         def post(a, value="", **values):
             return c.post("/local/action", json=dict(action=a, value=value, **values))

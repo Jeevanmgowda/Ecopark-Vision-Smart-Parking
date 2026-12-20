@@ -36,7 +36,9 @@ def test_settings_and_recovery(monkeypatch, tmp_path):
         assert post("login", email=user, password="sample-pass-1").status_code == 401
         assert post("login", email=user, password="sample-pass-2").is_success
         assert security("sessions").is_success
-        assert not local.site.rows("SELECT 1 FROM tokens WHERE token=?", old)
+        assert not local.site.rows(
+            "SELECT 1 FROM tokens WHERE token=?", local.session_key(old)
+        )
         assert post("logout").is_success
         assert post("login", email="admin", password=admin).is_success
         assert c.get("/local/database").json()["integrity"] == "ok"
