@@ -5,6 +5,7 @@ from unittest.mock import patch
 import cv2
 from fastapi.testclient import TestClient
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -44,6 +45,8 @@ def test_tune_ensemble_on_val():
 
 
 def test_mobilenetv3_small_exports_to_cv2_dnn(tmp_path):
+    pytest.importorskip("torch")
+    pytest.importorskip("onnx")
     net = build_mobilenetv3_small()
     net.eval()
     onnx_fp = str(tmp_path / "mbv3.onnx")
