@@ -6,7 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 libsm6 libxext6 libxrender1 libgl1 curl \
   && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt backend/requirements.txt ./
+COPY requirements.txt ./
+COPY backend/requirements.txt backend/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt -r backend/requirements.txt
 
 COPY ecopark/ ecopark/

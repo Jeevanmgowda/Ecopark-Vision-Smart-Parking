@@ -10,3 +10,12 @@ frontend/node_modules
 frontend/dist
 frontend/.env.local
 .playwright-cli/
+.env
+.env.*
+!.env.example
+.vercel/
+*.pem
+*.key
+uploads/upload_*
+*.sqlite*
+*.db

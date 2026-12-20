@@ -1,0 +1,17 @@
+**/.env
+**/.env.*
+**/*.key
+**/*.pem
+**/*password*.txt
+**/users.json
+**/*.sqlite*
+**/*.db
+**/__pycache__
+.git
+.venv
+data
+datasets
+frontend/node_modules
+frontend/dist
+uploads/upload_*
+reports/*.zip
