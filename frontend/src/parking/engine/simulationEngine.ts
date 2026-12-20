@@ -29,8 +29,8 @@ export const IOU_THRESHOLD = 0.30;
 export const TEMPORAL_CONFIRM_SEC = 2.0;
 export const TEMPORAL_CLEAR_SEC = 0.45;
 
-let uidCounter = 1;
-const nextId = (prefix: string) => `${prefix}-${uidCounter++}`;
+// Simulation snapshots can resume on a different Vercel instance.
+const nextId = (prefix: string) => `${prefix}-${globalThis.crypto.randomUUID()}`;
 
 const VEHICLE_PALETTE: Array<{
   type: VehicleType;

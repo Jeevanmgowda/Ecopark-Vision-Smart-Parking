@@ -1,4 +1,4 @@
-import { advance } from "../src/parking/traffic.mjs";
+import { advance } from "./traffic.generated.mjs";
 import { check, field, random, pin } from "./accounts.mjs";
 export function initial() {
   return {

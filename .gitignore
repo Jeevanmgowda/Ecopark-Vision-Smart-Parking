@@ -8,6 +8,7 @@ backend/.env
 backend/initial_owner_password.txt
 frontend/node_modules
 frontend/dist
+frontend/server/traffic.generated.mjs
 frontend/.env.local
 .playwright-cli/
 .env
