@@ -28,13 +28,18 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [conn, setConn] = useState<Conn>('connecting')
   const [cameras, setCameras] = useState<CameraInfo[]>([])
   const [cameraId, setCameraId] = useState<string | null>(null)
+  const [camerasLoaded, setCamerasLoaded] = useState(false)
   const [includeDemo, setIncludeDemo] = useState(false)
   const alive = useRef(true)
   const refreshCameras = useCallback(async () => {
-    const list = await api<CameraInfo[]>('/api/cameras')
-    setCameras(list)
-    setCameraId(current => list.some(c => c.id === current) ? current : list[0]?.id ?? null)
-    return list
+    try {
+      const list = await api<CameraInfo[]>('/api/cameras')
+      setCameras(list)
+      setCameraId(current => list.some(c => c.id === current) ? current : list[0]?.id ?? null)
+      return list
+    } finally {
+      setCamerasLoaded(true)
+    }
   }, [])
 
   useEffect(() => {
@@ -42,16 +47,18 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   }, [refreshCameras])
 
   useEffect(() => {
+    if (!camerasLoaded) return
     alive.current = true
     let ws: WebSocket | null = null
     let retry: number | undefined
     const open = async () => {
       const t = await token()
-      if (!alive.current) return
+      if (!alive.current || !t) return
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
       const q = cameraId ? `?camera_id=${encodeURIComponent(cameraId)}` : ''
       ws = new WebSocket(`${proto}://${location.host}/ws/state${q}`)
       ws.onopen = () => {
+        if (!alive.current) { ws?.close(); return }
         ws?.send(JSON.stringify({ token: t, ...(cameraId ? { camera_id: cameraId } : {}) }))
       }
       ws.onmessage = e => {
@@ -69,9 +76,9 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     return () => {
       alive.current = false
       clearTimeout(retry)
-      ws?.close()
+      if (ws && ws.readyState === WebSocket.OPEN) ws.close()
     }
-  }, [cameraId])
+  }, [cameraId, camerasLoaded])
 
   return (
     <Ctx.Provider value={{ state, conn, cameras, cameraId, setCameraId, refreshCameras, includeDemo, setIncludeDemo }}>

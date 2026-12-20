@@ -20,7 +20,22 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': { target: 'http://127.0.0.1:8010', changeOrigin: true },
-      '/ws': { target: 'ws://127.0.0.1:8010', ws: true },
+      '/ws': {
+        target: 'ws://127.0.0.1:8010',
+        ws: true,
+        configure: proxy => {
+          proxy.on('error', err => {
+            if ((err as NodeJS.ErrnoException).code === 'ECONNRESET') return
+            console.error('[ws proxy error]', err.message)
+          })
+          proxy.on('proxyReqWs', (_proxyReq, _req, socket) => {
+            socket.on('error', err => {
+              if ((err as NodeJS.ErrnoException).code === 'ECONNRESET') return
+              console.error('[ws socket error]', err.message)
+            })
+          })
+        },
+      },
     },
   },
 })

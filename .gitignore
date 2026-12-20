@@ -9,3 +9,4 @@ backend/initial_owner_password.txt
 frontend/node_modules
 frontend/dist
 frontend/.env.local
+.playwright-cli/
