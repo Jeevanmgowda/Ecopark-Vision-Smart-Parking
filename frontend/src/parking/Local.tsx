@@ -101,7 +101,8 @@ type Action = (
 const route = location.pathname;
 const display = route === "/display";
 const admin = ["/admin", "/staff"].includes(route);
-const lot = new URLSearchParams(location.search).get("lot") || "demo";
+const hosted = import.meta.env.VITE_ECOPARK_HOSTED === "1";
+const lot = hosted ? "demo" : new URLSearchParams(location.search).get("lot") || "demo";
 const lots: Record<string, string> = {
   demo: "Demo lot",
   replay: "Camera replay",
@@ -152,6 +153,7 @@ function Brand() {
   );
 }
 function LotPicker() {
+  if (hosted) return <span className="status">Shared simulator · Neon</span>;
   return (
     <select
       aria-label="Parking source"
@@ -414,7 +416,7 @@ function Account({
               {signup ? "Sign in instead" : "Create a driver account"}
             </button>
           )}
-          {route === "/admin" && !p && (
+          {route === "/admin" && !p && !hosted && (
             <small>
               For the first login, use admin and the initial password in
               {s.postgres ? "data/postgres-admin.txt" : "data/local-admin.txt"} on the host laptop.
@@ -775,7 +777,7 @@ function Simulator({ act }: { act: Action }) {
       if (!end)
         setTimeout(
           next,
-          document.documentElement.classList.contains("reduce") ? 500 : 70,
+          hosted ? 650 : document.documentElement.classList.contains("reduce") ? 500 : 70,
         );
     }
     next();
@@ -1404,7 +1406,7 @@ function Admin({ s, act }: { s: Snapshot; act: Action }) {
               Switch to demo lot
             </a>
           ))}
-        {page === "Camera" && <CameraPage s={s} act={act} />}
+        {page === "Camera" && (hosted ? <section className="panel stack"><h2>Camera capture runs on the desktop</h2><p>Open Start-EcoPark.cmd on the camera host to calibrate a webcam, replay a recording or connect an approved stream. This shared online lot uses simulated traffic.</p><button onClick={() => tab("Simulator")}>Open simulator</button></section> : <CameraPage s={s} act={act} />)}
         {page === "Reservations" && <Desk s={s} act={act} />}
         {page === "Reports" && <Reports s={s} />}
         {page === "Settings" && (
@@ -1708,7 +1710,7 @@ export default function Local() {
       const data = await api(
         "state?lot=" + lot + "&display=" + display,
         undefined,
-        AbortSignal.timeout(3500),
+        AbortSignal.timeout(hosted ? 15000 : 3500),
       );
       if (id === seq.current) show(data);
     } catch {
@@ -1730,8 +1732,8 @@ export default function Local() {
     let stop = false;
     async function loop() {
       if (stop) return;
-      await refresh();
-      if (!stop) setTimeout(loop, 850);
+      if (!hosted || !document.hidden) await refresh();
+      if (!stop) setTimeout(loop, hosted ? 2500 : 850);
     }
     loop();
     return () => {

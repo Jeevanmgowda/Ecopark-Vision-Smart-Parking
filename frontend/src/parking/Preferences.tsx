@@ -177,7 +177,7 @@ export function Password({
           Sign out other devices
         </button>
       )}
-      {mode === "reset" && (
+      {mode === "reset" && import.meta.env.VITE_ECOPARK_HOSTED !== "1" && (
         <small>
           Forgot the administrator password? On the host laptop, run
           Reset-Admin.cmd for offline mode or Reset-Postgres-Admin.cmd for PostgreSQL.
