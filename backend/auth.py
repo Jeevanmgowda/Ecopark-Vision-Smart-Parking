@@ -38,7 +38,7 @@ def member_for(token, bypass_cache: bool = False):
         "select": "role,site_id,sites!inner(code)", "user_id": f"eq.{u['id']}", "sites.code": f"eq.{settings.SITE_CODE}"})
     rows = r.json() if r.status_code == 200 else []
     member = None
-    if rows:
+    if rows and rows[0].get("role") in ("owner", "staff"):
         meta = u.get("user_metadata") or {}
         member = {"id": u["id"], "email": u.get("email"), "name": meta.get("full_name") or u.get("email"),
                   "role": rows[0]["role"], "site_id": rows[0]["site_id"], "token": token}

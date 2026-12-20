@@ -1,0 +1,857 @@
+"""Single-worker EcoPark service for a trusted laptop network."""
+
+import csv
+import io
+import json
+import math
+import os
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import threading
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import joblib
+import psycopg
+from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from ecopark import load_config, path
+from ecopark.engine import Engine
+from ecopark.layout import centroid
+from ecopark.storage import Store
+
+from . import preferences as prefs
+from .parking import ACTIVE, Parking, require
+from .postgres import configured_url
+
+ROOT = Path(path())
+DATA = ROOT / "data"
+MODELS = ROOT / "models/camera_real"
+VIDEOS = ROOT / "uploads"
+DIST = ROOT / "frontend/dist"
+lock = threading.RLock()
+attempts = defaultdict(deque)
+
+
+class Lot:
+    def __init__(self):
+        DATA.mkdir(exist_ok=True)
+        VIDEOS.mkdir(exist_ok=True)
+        cv2.setNumThreads(3)
+        self.pg = os.getenv("ECOPARK_STORAGE", "sqlite") == "postgres"
+        self.cookie = "eco_pg" if self.pg else "eco"
+        self.store = (
+            Parking(postgres_url=configured_url())
+            if self.pg
+            else Parking(DATA / "local.sqlite")
+        )
+        self.holds = []
+        self.config = prefs.initialize(self.store)
+        self.db = self.store.db
+        self.rows = self.store.rows
+        if not self.rows("SELECT 1 FROM accounts WHERE role='admin'"):
+            password = secrets.token_urlsafe(12)
+            with self.store.transaction():
+                self.store.account("admin", password, "Lot manager", "admin")
+                (
+                    DATA / ("postgres-admin.txt" if self.pg else "local-admin.txt")
+                ).write_text(password)
+        self.metrics = json.loads((MODELS / "metrics.json").read_text())
+        self.demand = (
+            joblib.load(MODELS / "demand.joblib")
+            if (MODELS / "demand.joblib").exists()
+            else {}
+        )
+        self.sim = None
+        self.engine = None
+        self.camera = "replay"
+        self.fresh_at = 0
+        self.code = ""
+        self.until = 0
+
+        self.samples = {}
+        self.worker = subprocess.Popen(
+            ["node", str(ROOT / "frontend/src/parking/worker.mjs")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf8",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.running = True
+        with self.store.transaction():
+            self.tick()
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def loop(self):
+        while self.running:
+            try:
+                with lock:
+                    if not self.running:
+                        break
+                    if self.pg and self.db.conn.closed:
+                        self.db.connect()
+                        self.config = prefs.initialize(self.store)
+                    if time.time() - self.last_sync >= (1 if self.pg else 0.3):
+                        with self.store.transaction():
+                            self.tick(sync=True)
+                    else:
+                        self.tick(sync=False)
+                time.sleep(0.055)
+            except (psycopg.Error, RuntimeError):
+                if not self.pg:
+                    raise
+                with lock:
+                    self.db.close()
+                time.sleep(3)
+
+    def tick(self, action="", value=None, sync=True):
+        now = time.time()
+        if now >= self.until:
+            self.code = f"{secrets.randbelow(1000000):06d}"
+            self.until = now + self.config.rotation
+        if sync:
+            bookings = self.rows(
+                f"SELECT * FROM bookings WHERE state IN {ACTIVE} ORDER BY id"
+            )
+            self.holds = [b["bay"] for b in bookings if b["lot"] == "demo"]
+        self.worker.stdin.write(
+            json.dumps({"action": action, "value": value, "holds": self.holds}) + "\n"
+        )
+        self.worker.stdin.flush()
+        self.sim = json.loads(self.worker.stdout.readline())
+        self.fresh_at = now
+        if not sync:
+            return
+        self.last_sync = now
+        for lot in ["demo", "live", "replay"]:
+            bays, fresh = self.bays(lot)
+            free = self.store.sync(
+                lot, bays, now, fresh, [b for b in bookings if b["lot"] == lot]
+            )
+            if fresh and now - self.samples.get(lot, 0) >= 10:
+                self.samples[lot] = now
+                self.db.execute(
+                    "INSERT INTO samples VALUES(?,?,?,?,?) ON CONFLICT(lot,ts) DO UPDATE SET used=excluded.used,capacity=excluded.capacity,free=excluded.free",
+                    (
+                        lot,
+                        int(now),
+                        sum(b["state"] == "occupied" for b in bays),
+                        len(bays),
+                        len(free),
+                    ),
+                )
+
+    def bays(self, lot):
+        if lot == "demo":
+            result = []
+            for s in self.sim["slots"]:
+                state = (
+                    "occupied"
+                    if s["state"] == "occupied"
+                    else (
+                        "moving"
+                        if s["state"] == "verifying"
+                        or s["occupyingVehicleId"]
+                        or s["reservedByVehicleId"] not in (None, "hold")
+                        else "free"
+                    )
+                )
+                result.append(
+                    {
+                        "id": s["id"],
+                        "state": state,
+                        "distance": s["distanceMeters"],
+                        "x": s["cx"] / 960,
+                        "y": s["cy"] / 580,
+                        "aisle": s["aisleY"] / 580,
+                    }
+                )
+            return sorted(
+                result, key=lambda b: b["distance"]
+            ), time.time() - self.fresh_at < 4
+        e = self.engine
+        if not e or lot != self.camera or not e.state:
+            return [], False
+        state = e.state
+        if state["source"] != e.source or len(e.slots) != len(state["slots"]):
+            return [], False
+        w, h = state["frame_size"]
+        result = []
+        for obs, s in zip(state["slots"], e.slots):
+            cx, cy = centroid(s["poly"])
+            availability = (
+                "occupied"
+                if obs["occupied"]
+                else (
+                    "blocked"
+                    if obs["type"] != "standard"
+                    else "free"
+                    if obs["id"] in state["eligible"]
+                    else "moving"
+                )
+            )
+            result.append(
+                {
+                    "id": obs["id"],
+                    "x": cx / w,
+                    "y": cy / h,
+                    "state": availability,
+                    "distance": math.dist([cx, cy], state["entrance"]),
+                }
+            )
+        return sorted(result, key=lambda b: b["distance"]), bool(
+            result
+            and not e.paused
+            and time.time() - state["observed"] < self.config.staleSeconds
+        )
+
+    def snapshot(self, lot, owner, role, now):
+        bays, fresh = self.bays(lot)
+        active = self.store.active(lot)
+        free = self.store.sync(lot, bays, now, fresh, active)
+        if lot == "demo":
+            self.holds = [b["bay"] for b in active]
+        reserved = {x["bay"] for x in active}
+        for s in bays:
+            if not fresh:
+                s["state"] = "offline"
+            elif s["id"] in reserved and s["state"] != "occupied":
+                s["state"] = "held"
+        mine = next((b for b in active if b["owner"] == owner), None)
+        queries = {"settings": ("SELECT minutes FROM settings",)}
+        if owner:
+            queries["history"] = (
+                "SELECT id,bay,state,created FROM bookings WHERE owner=? AND lot=? ORDER BY id DESC LIMIT 12",
+                owner,
+                lot,
+            )
+            queries["profile"] = (
+                "SELECT name,email,vehicle,preference FROM accounts WHERE email=?",
+                owner,
+            )
+        if role in ("admin", "staff"):
+            queries["stats"] = (
+                "SELECT ts,used,capacity,free FROM samples WHERE lot=? ORDER BY ts DESC LIMIT 180",
+                lot,
+            )
+            queries["events"] = (
+                "SELECT ts,note FROM events WHERE lot=? ORDER BY id DESC LIMIT 40",
+                lot,
+            )
+        if role == "admin":
+            queries["staff"] = (
+                "SELECT name,email,role FROM accounts WHERE role!='admin'",
+            )
+        if self.pg:
+            # Send independent dashboard queries in one network round trip.
+            with self.db.conn.pipeline():
+                cursors = {
+                    key: self.db.execute(sql, args)
+                    for key, (sql, *args) in queries.items()
+                }
+            records = {key: cursor.fetchall() for key, cursor in cursors.items()}
+        else:
+            records = {key: self.rows(*args) for key, args in queries.items()}
+        minutes = records["settings"][0]["minutes"]
+        used = sum(s["state"] == "occupied" for s in bays)
+        result = {
+            "postgres": self.pg,
+            "bays": bays,
+            "free": free,
+            "used": used,
+            "now": now,
+            "fresh": fresh,
+            "booking": mine,
+            "minutes": self.config.demoMinutes if lot == "demo" else minutes,
+            "config": self.config.model_dump(),
+            "defaultMinutes": minutes,
+            "lot": lot,
+            "role": role,
+            "history": records.get("history", []),
+        }
+        if role in ("admin", "staff"):
+            result.update(
+                active=[
+                    {k: b[k] for k in ("id", "state", "bay", "expires", "checked")}
+                    for b in active
+                ],
+                events=records["events"],
+                stats=records["stats"][::-1],
+            )
+        if role == "admin":
+            result.update(
+                models=self.metrics["models"],
+                videos=sorted(
+                    p.name
+                    for p in VIDEOS.iterdir()
+                    if p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm", ".avi")
+                ),
+                camera=self.camera,
+                staff=records["staff"],
+            )
+            if self.engine and lot == self.camera:
+                state = self.engine.state
+                result["feed"] = {
+                    k: state.get(k)
+                    for k in (
+                        "fps",
+                        "accuracy",
+                        "frame_size",
+                        "method",
+                        "clock",
+                        "alerts",
+                        "emissions",
+                        "source",
+                        "entrance",
+                    )
+                }
+                result["layout"] = self.engine.slots
+        result["profile"] = next(iter(records.get("profile", [])), None)
+        if fresh:
+            # Persistence forecast until enough local evidence supports a learned model.
+            result["forecast"] = [len(free)] * 3
+            if lot == "replay" and self.engine:
+                src = self.engine.state
+                meta = src.get("meta", {})
+                name = (
+                    meta.get("lot")
+                    or src["source"]["key"].removeprefix("pklot_").upper()
+                )
+                model = self.demand.get((name, 60))
+                try:
+                    ts = datetime.strptime(meta.get("file", ""), "%Y-%m-%d_%H_%M_%S")
+                except ValueError:
+                    ts = None
+                if ts and model and len(bays) == {"PUCPR": 100, "UFPR05": 40}.get(name):
+                    physical = len(bays) - used
+                    predicted = round(
+                        model.predict(
+                            [[ts.hour + ts.minute / 60, ts.weekday(), physical]]
+                        )[0]
+                    )
+                    result["forecast"][2] = max(
+                        0, min(len(bays), predicted - physical + len(free))
+                    )
+                    result["forecastModel"] = name
+        return result
+
+
+@asynccontextmanager
+async def lifespan(app):
+    global site
+
+    app.state.public_url = os.getenv("ECOPARK_PUBLIC_URL", "")
+    site = Lot()
+    try:
+        yield
+    finally:
+        site.running = False
+        site.thread.join(timeout=3)
+        with lock:
+            site.worker.terminate()
+            site.worker.wait(timeout=5)
+            site.db.close()
+        if site.engine:
+            site.engine.stop()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+site = None
+
+
+def identity(request):
+    token = request.cookies.get(site.cookie, "")
+    if not token:
+        return "", "guest"
+    rows = site.rows(
+        "SELECT owner,role FROM tokens LEFT JOIN accounts ON owner=email WHERE token=? AND expiry>?",
+        token,
+        time.time(),
+    )
+    return (rows[0]["owner"], rows[0]["role"] or "guest") if rows else ("", "guest")
+
+
+def gate(request, roles=("admin",)):
+    owner, role = identity(request)
+    require(role in roles, "Sign in with a permitted account.", 403)
+    return owner, role
+
+
+def issue(response, owner):
+    token = secrets.token_urlsafe(32)
+    site.db.execute(
+        "INSERT INTO tokens VALUES(?,?,?)", (token, owner, time.time() + 86400 * 7)
+    )
+    response.set_cookie(
+        site.cookie, token, httponly=True, samesite="strict", max_age=86400 * 7
+    )
+
+
+def limit(request, key):
+    now = time.time()
+    q = attempts[(request.client.host, key)]
+    while q and now - q[0] > 60:
+        q.popleft()
+    require(len(q) < 15, "Try again in a minute.", 429)
+    q.append(now)
+
+
+@app.exception_handler(psycopg.Error)
+async def database_unavailable(request, exc):
+    return Response(
+        '{"detail":"PostgreSQL unavailable. Check the connection and refresh before retrying."}',
+        503,
+        media_type="application/json",
+    )
+
+
+@app.middleware("http")
+async def protect(request, call_next):
+    if request.method == "POST" and request.headers.get("X-Eco") != "1":
+        return Response(status_code=403)
+    result = await call_next(request)
+    if request.url.path.startswith("/local/"):
+        result.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@app.get("/local/state")
+def state(request: Request, lot: str = "demo", display: bool = False):
+    require(lot in ("demo", "live", "replay"), "Unknown lot", 404)
+    with lock, site.store.transaction():
+        user = ("", "guest") if display else identity(request)
+        data = site.snapshot(lot, *user, time.time())
+        if display:
+            data = {
+                k: data[k]
+                for k in ("bays", "free", "now", "fresh", "used", "lot", "config")
+            }
+            data.update(
+                code=site.code, until=site.until, base=request.app.state.public_url
+            )
+        return data
+
+
+class Action(BaseModel):
+    action: str
+    lot: str = "demo"
+    value: str = Field("", max_length=512)
+    name: str = Field("", max_length=64)
+    email: str = Field("", max_length=120)
+    password: str = Field("", max_length=128)
+    vehicle: str = Field("", max_length=32)
+    preference: str = Field("Nearest", max_length=40)
+
+
+@app.post("/local/action")
+def action(body: Action, request: Request, response: Response):
+    with lock, site.store.transaction():
+        now = time.time()
+        owner, role = identity(request)
+        a, v, lot = body.action, body.value, body.lot
+        require(lot in ("demo", "live", "replay"), "Invalid lot", 400)
+        email = body.email.lower().strip()
+        if a in ("login", "register"):
+            limit(request, "account")
+            if a == "register":
+                site.store.account(email, body.password, body.name.strip())
+            else:
+                user = site.rows("SELECT * FROM accounts WHERE email=?", email)
+                require(
+                    user
+                    and secrets.compare_digest(
+                        user[0]["digest"],
+                        site.store.digest(body.password, user[0]["salt"]),
+                    ),
+                    "Invalid account or password.",
+                    401,
+                )
+            if role == "guest" and owner.startswith("guest-"):
+                try:
+                    site.db.execute(
+                        "UPDATE bookings SET owner=? WHERE owner=?", (email, owner)
+                    )
+                except sqlite3.IntegrityError:
+                    raise HTTPException(
+                        409, "Finish your guest reservation before signing in."
+                    )
+            site.db.execute(
+                "DELETE FROM tokens WHERE token=? OR expiry<=?",
+                (request.cookies.get(site.cookie, ""), now),
+            )
+            issue(response, email)
+        elif a == "logout":
+            site.db.execute(
+                "DELETE FROM tokens WHERE token=?",
+                (request.cookies.get(site.cookie, ""),),
+            )
+            response.delete_cookie(site.cookie)
+        elif a == "profile":
+            gate(request, ("driver", "staff", "admin"))
+            site.db.execute(
+                "UPDATE accounts SET name=?,vehicle=?,preference=? WHERE email=?",
+                (body.name, body.vehicle, body.preference, owner),
+            )
+        elif a in (
+            "reserve",
+            "cancel",
+            "replace",
+            "accept",
+            "check",
+            "redeem",
+            "release",
+        ):
+            if a == "reserve":
+                require(
+                    site.config.accepting,
+                    "The administrator has paused new reservations.",
+                )
+                require(
+                    role != "guest" or site.config.guests, "Sign in before reserving."
+                )
+            if a == "reserve" and not owner:
+                owner = "guest-" + secrets.token_hex(18)
+                issue(response, owner)
+            require(owner, "This pass is no longer on this device.", 403)
+            if a in ("redeem", "check"):
+                limit(request, "scan")
+            data = site.snapshot(lot, owner, role, now)
+            require(data["fresh"] or a in ("cancel", "release"), "Feed unavailable.")
+            site.store.act(
+                lot,
+                owner,
+                a,
+                v,
+                now,
+                data["free"],
+                data["minutes"],
+                role in ("admin", "staff"),
+                now < site.until and v == site.code,
+            )
+            site.snapshot(lot, owner, role, now)
+        else:
+            gate(request)
+            if a == "minutes":
+                require(v.isdigit() and 1 <= int(v) <= 120, "Choose 1–120 minutes.")
+                site.db.execute("UPDATE settings SET minutes=?", (int(v),))
+            elif a == "staff":
+                require(v in ("driver", "staff"), "Invalid role")
+                site.db.execute(
+                    "UPDATE accounts SET role=? WHERE email=? AND role!='admin'",
+                    (v, email),
+                )
+            elif a == "method":
+                require(
+                    site.engine and v in ("ensemble", "cnn", "hog_svm", "threshold"),
+                    "Start a camera first.",
+                )
+                site.engine.control({"method": v})
+            else:
+                require(lot == "demo", "Simulator only", 400)
+                if a == "reset":
+                    for table in ("bookings", "samples", "events"):
+                        site.db.execute(f"DELETE FROM {table} WHERE lot='demo'")
+                    site.until = 0
+                    site.samples.pop("demo", None)
+                site.tick(a, float(v) if a == "speed" else v)
+        return {"ok": True}
+
+
+@app.post("/local/security")
+def security(request: Request, response: Response, body: prefs.SecurityForm):
+    with lock, site.store.transaction():
+        limit(request, "password")
+        email = body.email.strip().lower()
+        if body.action == "reset":
+            prefs.redeem(site.store, email, body.code.strip(), body.password)
+            return {"message": "Password reset. Sign in with your new password."}
+        owner, role = gate(request, ("admin", "driver", "staff"))
+        if body.action == "sessions":
+            site.db.execute(
+                "DELETE FROM tokens WHERE owner=? AND token<>?",
+                (owner, request.cookies[site.cookie]),
+            )
+            return {"message": "Signed out other devices."}
+        prefs.verify(site.store, owner, body.current)
+        if body.action == "issue":
+            require(role == "admin", "Only the administrator can issue codes.", 403)
+            return {"code": prefs.one_time_code(site.store, email)}
+        require(body.action == "change", "Invalid action.", 400)
+        require(body.current != body.password, "Choose a different password.", 400)
+        prefs.replace_password(site.store, owner, body.password)
+        issue(response, owner)
+        return {"message": "Password changed. Other devices were signed out."}
+
+
+@app.post("/local/settings")
+def settings(request: Request, body: prefs.SiteForm):
+    with lock:
+        with site.store.transaction():
+            gate(request)
+            new = prefs.Preferences.model_validate(body.model_dump(exclude={"minutes"}))
+            site.db.execute("UPDATE settings SET minutes=?", (body.minutes,))
+            site.db.execute(
+                "INSERT INTO preferences VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+                (new.model_dump_json(),),
+            )
+        if new.rotation != site.config.rotation:
+            site.until = 0
+        site.config = new
+        return {"saved": True}
+
+
+@app.get("/local/database")
+def database(request: Request):
+    with lock:
+        gate(request)
+        if site.pg:
+            totals = site.rows("""SELECT (SELECT COUNT(*) FROM accounts) AS accounts,
+               (SELECT COUNT(*) FROM bookings) AS bookings, (SELECT COUNT(*) FROM samples) AS samples""")[
+                0
+            ]
+            return dict(
+                totals,
+                engine="Neon PostgreSQL" if site.db.neon else "PostgreSQL",
+                integrity="ok",
+                checked=time.time(),
+            )
+        return {
+            "engine": "SQLite",
+            "integrity": site.db.execute("PRAGMA quick_check").fetchone()[0],
+            "accounts": site.db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0],
+            "bookings": site.db.execute("SELECT COUNT(*) FROM bookings").fetchone()[0],
+            "samples": site.db.execute("SELECT COUNT(*) FROM samples").fetchone()[0],
+            "checked": time.time(),
+        }
+
+
+@app.post("/local/backup")
+def backup(request: Request):
+    with lock:
+        gate(request)
+        require(not site.pg, "Use your PostgreSQL backup tools.", 400)
+        limit(request, "backup")
+        location = DATA / "backups"
+        location.mkdir(exist_ok=True)
+        filename = location / (
+            "ecopark-"
+            + time.strftime("%Y%m%d-%H%M%S")
+            + "-"
+            + secrets.token_hex(3)
+            + ".sqlite"
+        )
+        copy = sqlite3.connect(filename)
+        try:
+            site.db.backup(copy)
+            with copy:
+                copy.execute("PRAGMA secure_delete=ON")
+                copy.execute("DELETE FROM tokens")
+                copy.execute("DELETE FROM recovery")
+            require(
+                copy.execute("PRAGMA quick_check").fetchone()[0] == "ok",
+                "Backup check failed.",
+            )
+        finally:
+            copy.close()
+        return {"file": filename.relative_to(DATA.parent).as_posix()}
+
+
+@app.get("/local/animation")
+def animation(request: Request):
+    with lock:
+        gate(request)
+        return site.sim
+
+
+@app.get("/local/export")
+def export(request: Request, lot: str):
+    with lock:
+        gate(request)
+        stream = io.StringIO()
+        writer = csv.writer(stream)
+        writer.writerow(["unix_seconds", "occupied", "capacity", "available"])
+        writer.writerows(
+            r.values()
+            for r in site.rows(
+                "SELECT ts,used,capacity,free FROM samples WHERE lot=? ORDER BY ts", lot
+            )
+        )
+        return Response(
+            stream.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=occupancy.csv"},
+        )
+
+
+@app.post("/local/upload")
+def upload(request: Request, video: UploadFile):
+    with lock:
+        gate(request)
+    suffix = Path(video.filename or "").suffix.lower()
+    require(
+        suffix in (".mp4", ".mov", ".avi", ".webm", ".mkv")
+        and 0 < (video.size or 0) <= 250_000_000,
+        "Select a video up to 250 MB.",
+        400,
+    )
+    dest = VIDEOS / ("upload_" + secrets.token_hex(6) + suffix)
+    with dest.open("xb") as out:
+        shutil.copyfileobj(video.file, out)
+    cap = cv2.VideoCapture(str(dest))
+    ok, _ = cap.read()
+    cap.release()
+    if not ok:
+        dest.unlink()
+        raise HTTPException(400, "Cannot decode video.")
+    return {"name": dest.name}
+
+
+camera_lock = threading.Lock()
+
+
+@app.post("/local/source")
+def source(request: Request, body: Action):
+    with camera_lock:
+        kind, v = body.action, body.value
+        lot = "replay" if kind in ("video", "dataset") else "live"
+        with lock:
+            gate(request)
+            require(
+                not site.store.active(lot) and not site.store.active(site.camera),
+                "Finish active passes before switching feeds.",
+            )
+            if kind == "disconnect":
+                previous = site.engine
+                site.engine = None
+        if kind == "disconnect":
+            if previous:
+                previous.stop()
+            return {"lot": site.camera}
+        spec = {"kind": kind}
+        if kind == "video":
+            require(
+                Path(v).name == v
+                and Path(v).suffix.lower() in (".mp4", ".mov", ".mkv", ".webm", ".avi"),
+                "Invalid video.",
+            )
+            require((VIDEOS / v).is_file(), "Video missing.")
+            spec["path"] = str(VIDEOS / v)
+        elif kind == "webcam":
+            require(v.isdigit() and int(v) < 20, "Invalid camera number.")
+            spec["index"] = int(v)
+        elif kind == "url":
+            require(
+                v.startswith(("rtsp://", "https://", "http://")),
+                "Provide an RTSP or HTTP stream.",
+            )
+            spec["url"] = v
+        elif kind == "dataset":
+            require(v in ("UFPR04", "UFPR05", "PUCPR"), "Invalid camera.")
+            spec["lot"] = v
+        else:
+            require(kind == "picamera", "Unknown camera type.")
+        cfg = load_config()
+        cfg.update(
+            model_directory=str(MODELS),
+            ensemble_weights=site.metrics["ensemble_weights"],
+            ensemble_threshold=site.metrics["ensemble_threshold"],
+            local=True,
+        )
+        engine = Engine(cfg=cfg, store=Store(str(DATA / f"observations-{lot}.db")))
+        try:
+            ok, _ = engine.set_source(spec)
+            require(ok, "Camera returned no frames.")
+        except (
+            HTTPException,
+            OSError,
+            ImportError,
+            RuntimeError,
+            ValueError,
+            cv2.error,
+        ):
+            engine.stop()
+            raise HTTPException(
+                400, "Cannot open source. Check the file, camera or stream address."
+            )
+        if kind in ("webcam", "url"):
+            engine.source["name"] = "Camera" if kind == "webcam" else "Network camera"
+        with lock:
+            old = site.engine
+            if site.store.active(lot) or site.store.active(site.camera):
+                engine.stop()
+                raise HTTPException(409, "An active reservation prevents switching.")
+            site.camera = lot
+            site.engine = engine
+            engine.start()
+        if old:
+            old.stop()
+        return {"lot": lot}
+
+
+@app.get("/local/frame")
+def frame(request: Request, raw: bool = False):
+    with lock:
+        gate(request)
+        e = site.engine
+    require(e and e.raw is not None, "Camera loading", 404)
+    return Response(e.snapshot_jpeg() if raw else e.jpeg, media_type="image/jpeg")
+
+
+@app.get("/local/detect")
+def detect(request: Request):
+    with lock:
+        gate(request)
+        e = site.engine
+    require(e and e.raw is not None, "No image.")
+    slots, _ = e.hough_preview()
+    return slots
+
+
+class Bay(BaseModel):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,24}$")
+    poly: list[tuple[float, float]] = Field(min_length=4, max_length=4)
+    type: str = "standard"
+
+
+@app.post("/local/layout")
+def save(request: Request, bays: list[Bay]):
+    with lock:
+        gate(request)
+        e = site.engine
+        require(e and not site.store.active(site.camera), "Finish active passes first.")
+        require(
+            0 < len(bays) <= 300 and len({s.id for s in bays}) == len(bays),
+            "Provide unique space IDs.",
+        )
+        w, h = e.frame_size
+        require(
+            all(0 <= x <= w and 0 <= y <= h for s in bays for x, y in s.poly),
+            "Points outside image.",
+        )
+        e.save_layout([s.model_dump() for s in bays])
+        return {"ok": True}
+
+
+if (DIST / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+
+@app.get("/{route:path}")
+def index(route: str):
+    require(route in ("", "driver", "display", "admin", "staff"), "Unknown page", 404)
+    return Response(
+        (DIST / "index.html")
+        .read_text(encoding="utf8")
+        .replace('<html lang="en">', '<html lang="en" data-local="true">'),
+        media_type="text/html",
+    )
