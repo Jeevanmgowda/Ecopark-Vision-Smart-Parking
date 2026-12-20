@@ -4,6 +4,8 @@
 
 **[Use Neon PostgreSQL](docs/POSTGRES.md)** · Configure the direct server URL in `backend/.env` and run `Start-Postgres.cmd` for all four dashboards on port 8078. The offline demo remains separate on 8077.
 
+[Security review and hosting checklist](docs/SECURITY-REVIEW.md) · Read the network camera policy and display sign-in requirements before enabling network access.
+
 ## Original ParkSense AI cloud application
 
 **EVS Project #38**  ·  PO2, PO3, PO5, PO10  ·  **SDG 11** (Sustainable Cities) · **SDG 13** (Climate Action)
