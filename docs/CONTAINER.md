@@ -14,3 +14,13 @@ The repository root is the Vercel project root. Its Dockerfile builds the same V
 ## Checks
 
 Verify that /admin returns HTML with data-local="true". After signing in, /local/state should include the original video list. Connect a recording in Camera, check /local/frame and switch to PKLot photos. Use a second browser profile to check the driver and entrance views with the same lot selected. For automated tests use a disposable local PostgreSQL server with ECOPARK_TEST_PG_URL set as described in tests/test_postgres.py.
+
+## Platform limits (Vercel Container Runtime, Beta, Hobby plan, checked 2026-12-21)
+
+- Request and response bodies are capped at 4.5 MB, so hosted video uploads are limited to 4 MB. The bundled recordings and PKLot replays are in the image and are unaffected. Use the desktop app for longer uploads.
+- 2 GB / 1 vCPU per instance and 300 s per request. Measured inference on one thread: HOG-SVM about 95 ms and CNN about 19 ms per 100 bays (`python -m tools.evaluate_camera`).
+- Instances stop after 5 idle minutes (SIGTERM, 30 s grace) and the next request cold-starts in about 4 s. All shared state lives in Neon. The first request after idle advances the simulator and expires overdue passes.
+- Several instances may run at once. Bookings and simulator writes serialize on a transaction-scoped advisory lock. Camera inference uses its own connection and try-lock, so only one instance computes each frame and a stale result is never published after a source or layout change.
+- Login, reservation and scan rate limits are counted per instance (N instances allow N x 15 per minute) and keyed on `x-vercel-forwarded-for`.
+- Server-attached cameras (webcam, Pi camera) work only in the desktop app. Hosted, use a network camera URL that is reachable from the public internet.
+- Preview deployments check the Neon connection, then run on SQLite and never write production data.
