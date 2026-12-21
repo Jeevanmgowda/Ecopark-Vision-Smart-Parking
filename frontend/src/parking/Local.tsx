@@ -816,6 +816,10 @@ function Simulator({ act }: { act: Action }) {
     let end = false;
     async function next() {
       if (end) return;
+      if (document.hidden) {
+        setTimeout(next, 800);
+        return;
+      }
       try {
         const data = await api("animation");
         if (end) return;
@@ -832,7 +836,7 @@ function Simulator({ act }: { act: Action }) {
             ? 650
             : document.documentElement.classList.contains("reduce")
               ? 500
-              : 70,
+              : location.protocol === "https:" ? 180 : 70,
         );
     }
     next();
@@ -1005,7 +1009,7 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
     }
   }
   useEffect(() => {
-    const t = setInterval(() => update((n) => n + 1), 350);
+    const t = setInterval(() => { if (!document.hidden) update((n) => n + 1); }, 350);
     return () => clearInterval(t);
   }, []);
   const [w, h] = feed?.frame_size || [960, 540];
@@ -1825,7 +1829,7 @@ function Dashboards() {
     let stop = false;
     async function loop() {
       if (stop) return;
-      if (!hosted || !document.hidden) await refresh();
+      if (!document.hidden) await refresh();
       if (!stop) setTimeout(loop, hosted ? 2500 : 850);
     }
     loop();

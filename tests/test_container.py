@@ -79,3 +79,17 @@ def test_container(pg, monkeypatch):
             raise AssertionError("No camera frame")
         assert c.post("/local/source", json={"action": "disconnect"}).is_success
         (pg / "observations-replay.db").unlink()
+        assert post("login",email="admin",password=password).is_success
+        old_cookie = c.cookies.get("__Host-ecopark")
+    salt = secrets.token_hex(16)
+    new_password = secrets.token_hex(12)
+    verifier = local.Parking.digest(new_password, salt)
+    monkeypatch.setenv("ECOPARK_ADMIN_ROTATION", salt + "." + verifier)
+    with TestClient(local.app, base_url=origin, headers={"X-Eco":"1","Origin":origin}) as c:
+        c.cookies.set("__Host-ecopark",old_cookie,domain="ecopark-vision-smart-parking.vercel.app")
+        assert c.get("/local/state").json()["role"] == "guest"
+        assert post("login",email="admin",password=password).status_code==401
+        assert post("login",email="admin",password=new_password).is_success
+        assert security("change",current=new_password,password=password).is_success
+    with TestClient(local.app, base_url=origin, headers={"X-Eco":"1","Origin":origin}) as c:
+        assert post("login",email="admin",password=password).is_success

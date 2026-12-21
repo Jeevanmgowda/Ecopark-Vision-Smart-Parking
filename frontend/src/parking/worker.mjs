@@ -5,14 +5,17 @@ let state;
 let last = performance.now();
 for await (const line of createInterface({ input: process.stdin })) {
   const now = performance.now();
-  state = advance(state, JSON.parse(line), (now - last) / 1000);
+  const command = JSON.parse(line);
+  // A PostgreSQL request can land on any replica. Always resume the committed state.
+  if ("checkpoint" in command) state = command.checkpoint;
+  state = advance(state, command, command.elapsed ?? (now - last) / 1000);
   last = now;
   console.log(
     JSON.stringify({
       ...state,
       events: [],
       history: [],
-      rain: state.weather === "rain" ? state.rain : [],
+      rain: "checkpoint" in command || state.weather === "rain" ? state.rain : [],
     }),
   );
 }
