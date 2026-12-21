@@ -34,6 +34,10 @@ class SlotClassifiers:
         cp = os.path.join(self.directory, "calibration.json")
         # Per-bay corrections for known fixed cameras, fitted by tools/calibrate_camera.py.
         self.calibration = json.load(open(cp, encoding="utf8"))["cameras"] if os.path.exists(cp) else []
+        for cam in self.calibration:
+            if cam.get("cnn"):
+                import cv2
+                cam["net"] = cv2.dnn.readNetFromONNX(os.path.join(self.directory, cam["cnn"]))
 
     @property
     def available(self):
@@ -49,11 +53,12 @@ class SlotClassifiers:
             return None
         return self.svm.predict_proba(batch_features(patches))[:, 1]
 
-    def predict_cnn(self, patches):
-        if self.cnn is None or not patches:
+    def predict_cnn(self, patches, net=None):
+        net = net or self.cnn
+        if net is None or not patches:
             return None
-        self.cnn.setInput(cnn_blob(patches))
-        logits = self.cnn.forward()
+        net.setInput(cnn_blob(patches))
+        logits = net.forward()
         e = np.exp(logits - logits.max(1, keepdims=True))
         return (e / e.sum(1, keepdims=True))[:, 1]
 

@@ -94,6 +94,7 @@ def test_camera_calibration_applies_only_to_its_own_view():
     e.clf = SimpleNamespace(calibration=[cam])
     e.slots = [{"poly": sq(x)} for x in (0, 20, 40, 60, 200)]
     assert e._offsets().tolist() == [-2.0, -1.0, 0.0, 1.5, 0.0]
+    assert e._camera == (cam, [0, 1, 2, 3])
     e.slots = [{"poly": sq(0)}] + [{"poly": sq(x)} for x in (300, 320, 340)]
     assert not e._offsets().any()  # one bay overlapping by chance is another camera
     shipped = json.load(open("models/camera_real/calibration.json"))["cameras"]
@@ -101,3 +102,9 @@ def test_camera_calibration_applies_only_to_its_own_view():
     assert all(len(c["polys"]) == len(c["offsets"]) for c in shipped)
     assert not set(shipped[0]["fit_days"]) & set(shipped[0]["test_days"])
     assert np.isfinite(shipped[0]["offsets"]).all()
+    for c in shipped:
+        if c.get("cnn"):  # shipped as a plain git file, not an LFS pointer
+            onnx = open("models/camera_real/" + c["cnn"], "rb").read()
+            assert len(onnx) > 10000 and not onnx.startswith(b"version https://git-lfs")
+            assert 0 < c["cnn_cutoff"] < 1
+            assert not set(c["cnn_train_days"] + c["cnn_select_days"]) & set(c["test_days"])

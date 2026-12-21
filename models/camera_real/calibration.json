@@ -833,6 +833,131 @@
     "accuracy": 0.9566413413675662,
     "false_occupied_rate": 0.07653260445138618,
     "missed_occupied_rate": 0.026611472501478415
+   },
+   "cnn": "cameras/ufpr05_cnn.onnx",
+   "cnn_cutoff": 0.5000000000000001,
+   "cnn_train_days": [
+    "2013-02-22",
+    "2013-03-01",
+    "2013-03-03",
+    "2013-03-06",
+    "2013-03-12",
+    "2013-03-16",
+    "2013-03-20",
+    "2013-04-11",
+    "2013-04-13",
+    "2013-14-16"
+   ],
+   "cnn_select_days": [
+    "2013-02-26",
+    "2013-03-02",
+    "2013-03-05",
+    "2013-03-11",
+    "2013-03-13",
+    "2013-03-18",
+    "2013-03-22",
+    "2013-04-12",
+    "2013-04-14"
+   ],
+   "cnn_report": {
+    "test_all": {
+     "per_bay_offsets": {
+      "n": 21787,
+      "accuracy": 0.9501996603479139,
+      "false_occupied_rate": 0.06896230805025594,
+      "missed_occupied_rate": 0.031153776489766347
+     },
+     "camera_cnn": {
+      "n": 21787,
+      "accuracy": 0.9922430807362188,
+      "false_occupied_rate": 0.008841321544904607,
+      "missed_occupied_rate": 0.006701684477449737
+     }
+    },
+    "test_sunny": {
+     "per_bay_offsets": {
+      "n": 13031,
+      "accuracy": 0.9360755122400429,
+      "false_occupied_rate": 0.08656629994209612,
+      "missed_occupied_rate": 0.03837987914421036
+     },
+     "camera_cnn": {
+      "n": 13031,
+      "accuracy": 0.9890261683677385,
+      "false_occupied_rate": 0.012594093804284888,
+      "missed_occupied_rate": 0.009145843540748
+     }
+    },
+    "test_cloudy": {
+     "per_bay_offsets": {
+      "n": 8636,
+      "accuracy": 0.9710514126910607,
+      "false_occupied_rate": 0.03799149840595112,
+      "missed_occupied_rate": 0.021962233169129722
+     },
+     "camera_cnn": {
+      "n": 8636,
+      "accuracy": 0.9972209356183418,
+      "false_occupied_rate": 0.0021253985122210413,
+      "missed_occupied_rate": 0.003284072249589491
+     }
+    },
+    "test_rainy": {
+     "per_bay_offsets": {
+      "n": 120,
+      "accuracy": 0.9833333333333333,
+      "false_occupied_rate": 0.0,
+      "missed_occupied_rate": 0.0425531914893617
+     },
+     "camera_cnn": {
+      "n": 120,
+      "accuracy": 0.9833333333333333,
+      "false_occupied_rate": 0.0,
+      "missed_occupied_rate": 0.0425531914893617
+     }
+    },
+    "recording_days_all": {
+     "per_bay_offsets": {
+      "n": 7634,
+      "accuracy": 0.9566413413675662,
+      "false_occupied_rate": 0.07653260445138618,
+      "missed_occupied_rate": 0.026611472501478415
+     },
+     "camera_cnn": {
+      "n": 7634,
+      "accuracy": 0.9968561697668326,
+      "false_occupied_rate": 0.004295197188598204,
+      "missed_occupied_rate": 0.002562586240883107
+     }
+    },
+    "recording_days_sunny": {
+     "per_bay_offsets": {
+      "n": 3997,
+      "accuracy": 0.9514635976982737,
+      "false_occupied_rate": 0.06315289648622982,
+      "missed_occupied_rate": 0.03225806451612903
+     },
+     "camera_cnn": {
+      "n": 3997,
+      "accuracy": 0.9977483112334251,
+      "false_occupied_rate": 0.0033238366571699905,
+      "missed_occupied_rate": 0.0010576414595452142
+     }
+    },
+    "recording_days_cloudy": {
+     "per_bay_offsets": {
+      "n": 3637,
+      "accuracy": 0.962331591971405,
+      "false_occupied_rate": 0.13846153846153847,
+      "missed_occupied_rate": 0.023255813953488372
+     },
+     "camera_cnn": {
+      "n": 3637,
+      "accuracy": 0.995875721748694,
+      "false_occupied_rate": 0.008791208791208791,
+      "missed_occupied_rate": 0.0034569453174104338
+     }
+    }
    }
   }
  ]

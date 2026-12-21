@@ -58,7 +58,7 @@ def prepare():
     return X, y, g, w, split, audit
 
 
-def fit(X, y, tr, va, epochs=8):
+def fit(X, y, tr, va, epochs=8, init=None, lr=0.004, out=OUT):
     # Downsample early to keep CPU training and multi-bay inference affordable.
     layers = []
     c = 3
@@ -74,11 +74,13 @@ def fit(X, y, tr, va, epochs=8):
     net = nn.Sequential(
         *layers, nn.AvgPool2d(2), nn.Flatten(), nn.Dropout(0.25), nn.Linear(384, 2)
     ).to(memory_format=torch.channels_last)
+    if init:
+        net.load_state_dict(torch.load(init, weights_only=True))
     rng = np.random.default_rng(42)
     opt = torch.optim.AdamW(net.parameters(), weight_decay=0.001)
     bs = 256
     sched = torch.optim.lr_scheduler.OneCycleLR(
-        opt, 0.004, epochs=epochs, steps_per_epoch=(len(tr) + bs - 1) // bs
+        opt, lr, epochs=epochs, steps_per_epoch=(len(tr) + bs - 1) // bs
     )
     loss = nn.CrossEntropyLoss(
         weight=torch.tensor(len(tr) / (2 * np.bincount(y[tr])), dtype=torch.float32),
@@ -119,13 +121,13 @@ def fit(X, y, tr, va, epochs=8):
         print(epoch + 1, m, round(time.time() - start, 1), flush=True)
         if score > best:
             best = score
-            torch.save(net.state_dict(), OUT / "best.pt")
-    net.load_state_dict(torch.load(OUT / "best.pt", weights_only=True))
-    t.export_onnx(net, str(OUT / "cnn.onnx"))
+            torch.save(net.state_dict(), out / "best.pt")
+    net.load_state_dict(torch.load(out / "best.pt", weights_only=True))
+    t.export_onnx(net, str(out / "cnn.onnx"))
     with torch.no_grad():
         ref = net(batch(va[:64])).softmax(1)[:, 1].numpy()
     np.testing.assert_allclose(
-        ref, t.predict_cnn_onnx(str(OUT / "cnn.onnx"), X[va[:64]]), atol=1e-4
+        ref, t.predict_cnn_onnx(str(out / "cnn.onnx"), X[va[:64]]), atol=1e-4
     )
     return history
 

@@ -321,10 +321,12 @@ class Engine:
         return None
 
     def _offsets(self):
-        """Logit corrections for bays that sit on a calibrated camera's bays, else 0."""
+        """Logit corrections for bays that sit on a calibrated camera's bays, else 0.
+        Also remembers that camera, so its own network can replace the generic ensemble."""
         key = (id(self.slots), len(self.slots), id(self.clf))
         if key != getattr(self, "_offsets_key", None):
             out = np.zeros(len(self.slots))
+            self._camera = None
             for cam in getattr(self.clf, "calibration", []):
                 hits = {}
                 for i, s in enumerate(self.slots):
@@ -333,6 +335,7 @@ class Engine:
                         hits[i] = cam["offsets"][best]
                 # Only the same camera view: a few bays overlapping by chance must not count.
                 if len(hits) >= max(3, len(self.slots) / 2):
+                    self._camera = cam, sorted(hits)
                     for i, o in hits.items():
                         out[i] = o
             self._offsets_cache, self._offsets_key = out, key
@@ -408,9 +411,16 @@ class Engine:
                 if den:
                     probs["ensemble"] = num / den
                     shift = self._offsets()
-                    if shift.any():  # shift in logit space; the decision cutoff stays the same
-                        q = np.clip(probs["ensemble"], 1e-4, 1 - 1e-4)
-                        probs["ensemble"] = 1 / (1 + np.exp(-(np.log(q / (1 - q)) + shift)))
+                    q = np.clip(probs["ensemble"], 1e-4, 1 - 1e-4)
+                    z = np.log(q / (1 - q)) + shift
+                    cam = self._camera and self._camera[0]
+                    if cam and cam.get("net") is not None:
+                        # This camera has its own network: use it on its bays, at its own cutoff.
+                        idx = self._camera[1]
+                        own = np.clip(self.clf.predict_cnn([patches[i] for i in idx], cam["net"]), 1e-4, 1 - 1e-4)
+                        c, k = cam["cnn_cutoff"], self.cfg.get("ensemble_threshold", 0.5)
+                        z[idx] = np.log(own / (1 - own)) - math.log(c / (1 - c)) + math.log(k / (1 - k))
+                    probs["ensemble"] = 1 / (1 + np.exp(-z))
             method = self.method if self.method in probs else "threshold"
             p_active = probs.get(method, np.zeros(0))
             cutoff = self.cfg.get("ensemble_threshold", 0.5)
