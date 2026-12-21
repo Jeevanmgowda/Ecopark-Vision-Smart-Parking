@@ -34,6 +34,8 @@ def test_worker_and_connection_recovery(pg):
         a.site.worker.wait()
         assert c.post("/local/action", json={"action": "weather", "value": "night"}).is_success
         assert c.get("/local/animation").json()["weather"] == "night"
+        assert c.post("/local/source", json={"action": "dataset", "value": "UFPR04"}).is_success
+        assert c.get("/local/state?lot=replay").json()["feed"]["clock"]
 
         # Neon suspends idle compute and drops sockets; the app must reconnect itself.
         with psycopg.connect(os.environ["ECOPARK_DATABASE_URL"], autocommit=True) as db:
@@ -44,6 +46,12 @@ def test_worker_and_connection_recovery(pg):
         assert len(killed) >= 2
         codes = [c.get("/local/state").status_code for _ in range(3)]
         assert codes[-1] == 200 and codes.count(503) <= 1, codes
+        # The background camera reconnects its own connection and keeps advancing.
+        first = c.get("/local/state?lot=replay").json()["feed"]["clock"]
+        deadline = time.time() + 8
+        while c.get("/local/state?lot=replay").json()["feed"]["clock"] == first:
+            assert time.time() < deadline, "camera feed froze after the connection dropped"
+            time.sleep(0.3)
     finally:
         c.__exit__(None, None, None)
 
@@ -186,3 +194,27 @@ def test_method_change_keeps_replay_position(pg):
         assert after["method"] == "cnn" and after["clock"] >= before, (before, after["clock"])
     finally:
         c.__exit__(None, None, None)
+
+
+def test_video_swap_while_camera_runs(pg):
+    # Switching recordings releases a VideoCapture the background camera may be reading.
+    a = replica(pg / "a")
+    c = admin_client(a, pg)
+    stop, codes = threading.Event(), []
+
+    def poll():
+        while not stop.is_set():
+            codes.append(c.get("/local/frame").status_code)
+
+    t = threading.Thread(target=poll)
+    t.start()
+    try:
+        for i in range(8):
+            v = ("cam1_overhead_sunny.mp4", "cam2_left_overcast.mp4")[i % 2]
+            assert c.post("/local/source", json={"action": "video", "value": v}).is_success
+            time.sleep(0.7)
+    finally:
+        stop.set()
+        t.join()
+        c.__exit__(None, None, None)
+    assert codes and max(codes) < 500 and codes.count(200) > 5, sorted(set(codes))
