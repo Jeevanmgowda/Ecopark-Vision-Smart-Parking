@@ -1769,8 +1769,7 @@ function DriverDashboard({ s, act }: { s: Snapshot; act: Action }) {
 }
 
 export default function Local() {
-  return hosted &&
-    route === "/" &&
+  return route === "/" &&
     new URLSearchParams(location.search).has("library") ? (
     <>
       <header>

@@ -1,24 +1,34 @@
-FROM python:3.13-slim
+FROM node:24-bookworm-slim AS ui
+WORKDIR /build/frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
 
+FROM python:3.13-slim-bookworm AS media
 WORKDIR /app
+COPY deploy/media.py deploy/pklot.sha256 ./
+RUN python media.py photos
+COPY uploads/ uploads/
+COPY models/camera_real/ models/camera_real/
+RUN python media.py models
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libglib2.0-0 libsm6 libxext6 libxrender1 libgl1 curl \
-  && rm -rf /var/lib/apt/lists/*
-
+FROM python:3.13-slim-bookworm
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 COPY requirements.txt ./
 COPY backend/requirements.txt backend/requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt -r backend/requirements.txt
-
-COPY ecopark/ ecopark/
-COPY backend/ backend/
-COPY config/ config/
-COPY models/ models/
-COPY reports/ reports/
-
-EXPOSE 8010
-
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD curl -fsS http://localhost:8010/api/health || exit 1
-
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8010"]
+RUN sed -i 's/^opencv-python>/opencv-python-headless>/' requirements.txt && pip install --no-cache-dir --no-compile -r requirements.txt -r backend/requirements.txt
+COPY --from=ui /usr/local/bin/node /usr/local/bin/node
+COPY --from=ui /build/frontend/dist frontend/dist/
+COPY frontend/src/parking/ frontend/src/parking/
+COPY backend/*.py backend/
+COPY ecopark/*.py ecopark/
+COPY config/lot.json config/
+COPY config/layouts/ config/layouts/
+COPY --from=media /app/models models/
+COPY --from=media /app/uploads uploads/
+COPY --from=media /app/data data/
+RUN node --version && python -c "import backend.local"
+EXPOSE 80
+CMD ["python","-m","backend.container"]

@@ -68,7 +68,12 @@ class Lot:
                     "UPDATE tokens SET token=? WHERE token=?",
                     (session_key(row["token"]), row["token"]),
                 )
-        if not self.rows("SELECT 1 FROM accounts WHERE role='admin'"):
+        if self.pg and os.getenv("ECOPARK_CONTAINER") == "1":
+            from .container import import_accounts
+
+            with self.store.transaction():
+                import_accounts(self.store)
+        elif not self.rows("SELECT 1 FROM accounts WHERE role='admin'"):
             password = secrets.token_urlsafe(12)
             with self.store.transaction():
                 self.store.account("admin", password, "Lot manager", "admin")
@@ -926,6 +931,10 @@ def save(request: Request, bays: list[Bay]):
         )
         e.save_layout([s.model_dump() for s in bays])
         return {"ok": True}
+
+
+if (DIST / "replays").exists():
+    app.mount("/replays", StaticFiles(directory=DIST / "replays"), name="replays")
 
 
 if (DIST / "assets").exists():

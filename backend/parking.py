@@ -70,6 +70,10 @@ class Parking:
 
     @staticmethod
     def digest(password, salt):
+        if salt.startswith("scrypt:"):
+            return hashlib.scrypt(
+                password.encode(), salt=salt[7:].encode(), n=16384, r=8, p=1
+            ).hex()
         return hashlib.pbkdf2_hmac(
             "sha256", password.encode(), salt.encode(), 600000
         ).hex()

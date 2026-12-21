@@ -2,7 +2,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: deploy/legacy.Dockerfile
     env_file:
       - backend/.env
     ports:
