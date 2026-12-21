@@ -593,11 +593,15 @@ def state(request: Request, lot: str = "demo", display: bool = False):
             return data, camera and site.shared.connected and site.camera == lot and waiting
 
     data, stale = read()
-    if stale:
-        # A camera runs but has no current frame (just started or just edited): wait for one.
+    deadline = time.time() + 10
+    while stale and time.time() < deadline:
+        # A camera runs but has no current frame (just started or just edited): wait for
+        # one, computed here or by whichever instance holds the shared camera lock.
         with camera_lock:
             site.shared._capture(lot)
-        data, _ = read()
+        data, stale = read()
+        if stale:
+            time.sleep(0.1)
     with lock:
         if display:
             data = {
