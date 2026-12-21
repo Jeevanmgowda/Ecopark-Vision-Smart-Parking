@@ -1,4 +1,4 @@
-"""Single-worker EcoPark service for a trusted laptop network."""
+"""Desktop dashboards with offline SQLite or shared PostgreSQL state."""
 
 import csv
 import io
@@ -30,6 +30,7 @@ from ecopark.layout import centroid
 from ecopark.storage import Store
 
 from . import preferences as prefs
+from .shared import Shared
 from .parking import ACTIVE, Parking, require
 from .postgres import configured_url
 from .security import browser_headers, camera_url, session_key, video_signature
@@ -69,19 +70,25 @@ class Lot:
                     (session_key(row["token"]), row["token"]),
                 )
         if self.pg and os.getenv("ECOPARK_CONTAINER") == "1":
-            from .container import import_accounts
+            from .container import import_accounts, rotate_admin
 
-            with self.store.transaction():
+            with self.db.transaction(schema=True):
                 import_accounts(self.store)
+                rotate_admin(self.store)
             self.config = prefs.initialize(self.store)
             self.cookie = "__Host-ecopark"
-        elif not self.rows("SELECT 1 FROM accounts WHERE role='admin'"):
+        else:
             password = secrets.token_urlsafe(12)
-            with self.store.transaction():
-                self.store.account("admin", password, "Lot manager", "admin")
-                (
-                    DATA / ("postgres-admin.txt" if self.pg else "local-admin.txt")
-                ).write_text(password)
+            with (
+                self.db.transaction(schema=True)
+                if self.pg
+                else self.store.transaction()
+            ):
+                if not self.rows("SELECT 1 FROM accounts WHERE role='admin'"):
+                    self.store.account("admin", password, "Lot manager", "admin")
+                    (
+                        DATA / ("postgres-admin.txt" if self.pg else "local-admin.txt")
+                    ).write_text(password)
         self.metrics = json.loads((MODELS / "metrics.json").read_text())
         self.demand = (
             joblib.load(MODELS / "demand.joblib")
@@ -105,32 +112,31 @@ class Lot:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self.running = True
+        self.shared = Shared(self, open_engine) if self.pg else None
+        self.thread = None
+        if self.shared:
+            return
         with self.store.transaction():
             self.tick()
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
 
+    def transaction(self, write=False, animate=False):
+        if self.shared:
+            return self.shared.transaction(write, animate)
+        return self.store.transaction()
+
     def loop(self):
         while self.running:
-            try:
-                with lock:
-                    if not self.running:
-                        break
-                    if self.pg and self.db.conn.closed:
-                        self.db.connect()
-                        self.config = prefs.initialize(self.store)
-                    if time.time() - self.last_sync >= (1 if self.pg else 0.3):
-                        with self.store.transaction():
-                            self.tick(sync=True)
-                    else:
-                        self.tick(sync=False)
-                time.sleep(0.055)
-            except (psycopg.Error, RuntimeError):
-                if not self.pg:
-                    raise
-                with lock:
-                    self.db.close()
-                time.sleep(3)
+            with lock:
+                if not self.running:
+                    break
+                if time.time() - self.last_sync >= 0.3:
+                    with self.store.transaction():
+                        self.tick(sync=True)
+                else:
+                    self.tick(sync=False)
+            time.sleep(0.055)
 
     def tick(self, action="", value=None, sync=True):
         now = time.time()
@@ -143,7 +149,22 @@ class Lot:
             )
             self.holds = [b["bay"] for b in bookings if b["lot"] == "demo"]
         self.worker.stdin.write(
-            json.dumps({"action": action, "value": value, "holds": self.holds}) + "\n"
+            json.dumps(
+                {
+                    "action": action,
+                    "value": value,
+                    "holds": self.holds,
+                    **(
+                        {
+                            "checkpoint": self.sim,
+                            "elapsed": max(0, now - self.fresh_at) if self.sim else 0,
+                        }
+                        if self.shared
+                        else {}
+                    ),
+                }
+            )
+            + "\n"
         )
         self.worker.stdin.flush()
         self.sim = json.loads(self.worker.stdout.readline())
@@ -233,10 +254,18 @@ class Lot:
             and time.time() - state["observed"] < self.config.staleSeconds
         )
 
-    def snapshot(self, lot, owner, role, now):
+    def snapshot(self, lot, owner, role, now, readonly=False):
         bays, fresh = self.bays(lot)
         active = self.store.active(lot)
-        free = self.store.sync(lot, bays, now, fresh, active)
+        if readonly and self.shared:
+            taken = {b["bay"] for b in active}
+            free = [
+                b["id"]
+                for b in bays
+                if fresh and b["state"] == "free" and b["id"] not in taken
+            ]
+        else:
+            free = self.store.sync(lot, bays, now, fresh, active)
         if lot == "demo":
             self.holds = [b["bay"] for b in active]
         reserved = {x["bay"] for x in active}
@@ -317,6 +346,11 @@ class Lot:
                 camera=self.camera,
                 staff=records["staff"],
             )
+            if self.shared:
+                result["videos"] = sorted(
+                    set(result["videos"])
+                    | {r["name"] for r in self.rows("SELECT name FROM camera_uploads")}
+                )
             if self.engine and lot == self.camera:
                 state = self.engine.state
                 result["feed"] = {
@@ -382,7 +416,8 @@ async def lifespan(app):
         yield
     finally:
         site.running = False
-        site.thread.join(timeout=3)
+        if site.thread:
+            site.thread.join(timeout=3)
         with lock:
             try:
                 # EOF lets the worker finish normally and drains both pipes.
@@ -392,7 +427,9 @@ async def lifespan(app):
                 site.worker.communicate(timeout=15)
             finally:
                 site.db.close()
-        if site.engine:
+        if site.shared:
+            site.shared.close()
+        elif site.engine:
             site.engine.stop()
 
 
@@ -504,9 +541,12 @@ async def protect(request, call_next):
 @app.get("/local/state")
 def state(request: Request, lot: str = "demo", display: bool = False):
     require(lot in ("demo", "live", "replay"), "Unknown lot", 404)
-    with lock, site.store.transaction():
-        user = ("", "guest") if display else identity(request)
-        data = site.snapshot(lot, *user, time.time())
+    with lock:
+        if site.shared and lot != "demo":
+            site.shared.capture(lot)
+        with site.transaction():
+            user = ("", "guest") if display else identity(request)
+            data = site.snapshot(lot, *user, time.time(), readonly=True)
         if display:
             data = {
                 k: data[k]
@@ -540,7 +580,15 @@ class Action(BaseModel):
 
 @app.post("/local/action")
 def action(body: Action, request: Request, response: Response):
-    with lock, site.store.transaction():
+    with (
+        lock,
+        (
+            site.store.transaction()
+            if body.action
+            in ("login", "logout", "profile", "register", "joinAdmin", "staff")
+            else site.transaction(write=True)
+        ),
+    ):
         now = time.time()
         owner, role = identity(request)
         a, v, lot = body.action, body.value, body.lot
@@ -646,10 +694,14 @@ def action(body: Action, request: Request, response: Response):
                     site.db.execute("DELETE FROM recovery WHERE email=?", (email,))
             elif a == "method":
                 require(
-                    site.engine and v in ("ensemble", "cnn", "hog_svm", "threshold"),
+                    (site.shared.connected if site.shared else site.engine)
+                    and v in ("ensemble", "cnn", "hog_svm", "threshold"),
                     "Start a camera first.",
                 )
-                site.engine.control({"method": v})
+                if site.shared:
+                    site.shared.edit(method=v)
+                else:
+                    site.engine.control({"method": v})
             else:
                 require(lot == "demo", "Simulator only", 400)
                 if a == "reset":
@@ -693,7 +745,7 @@ def security(request: Request, response: Response, body: prefs.SecurityForm):
 @app.post("/local/settings")
 def settings(request: Request, body: prefs.SiteForm):
     with lock:
-        with site.store.transaction():
+        with site.transaction(write=True):
             gate(request)
             new = prefs.Preferences.model_validate(body.model_dump(exclude={"minutes"}))
             site.db.execute("UPDATE settings SET minutes=?", (body.minutes,))
@@ -701,9 +753,9 @@ def settings(request: Request, body: prefs.SiteForm):
                 "INSERT INTO preferences VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
                 (new.model_dump_json(),),
             )
-        if new.rotation != site.config.rotation:
-            site.until = 0
-        site.config = new
+            if new.rotation != site.config.rotation:
+                site.until = 0
+            site.config = new
         return {"saved": True}
 
 
@@ -768,7 +820,8 @@ def backup(request: Request):
 def animation(request: Request):
     with lock:
         gate(request)
-        return site.sim
+        with site.transaction(animate=True):
+            return site.sim
 
 
 @app.get("/local/export")
@@ -817,7 +870,56 @@ def upload(request: Request, video: UploadFile):
     if not ok:
         dest.unlink()
         raise HTTPException(400, "Cannot decode video.")
+    if site.shared:
+        with lock:
+            site.db.execute(
+                "INSERT INTO camera_uploads VALUES(?,?)", (dest.name, dest.read_bytes())
+            )
     return {"name": dest.name}
+
+
+def materialize(name):
+    dest = VIDEOS / name
+    if not dest.exists():
+        rows = site.rows("SELECT content FROM camera_uploads WHERE name=?", name)
+        require(rows, "Video missing.", 404)
+        temp = dest.with_suffix(".part")
+        temp.write_bytes(rows[0]["content"])
+        temp.replace(dest)
+
+
+def open_engine(spec, lot):
+    kind = spec["kind"]
+    if kind == "url":
+        camera_url(spec["url"])
+    if kind == "video" and Path(spec["path"]).name.startswith("upload_"):
+        materialize(Path(spec["path"]).name)
+    cfg = load_config()
+    cfg.update(
+        model_directory=str(MODELS),
+        ensemble_weights=site.metrics["ensemble_weights"],
+        ensemble_threshold=site.metrics["ensemble_threshold"],
+        local=True,
+    )
+    engine = Engine(cfg=cfg, store=Store(str(DATA / f"observations-{lot}.db")))
+    try:
+        ok, _ = engine.set_source(spec)
+        require(ok, "Camera returned no frames.")
+    except (
+        HTTPException,
+        OSError,
+        ImportError,
+        RuntimeError,
+        ValueError,
+        cv2.error,
+    ):
+        engine.stop()
+        raise HTTPException(
+            400, "Cannot open source. Check the file, camera or stream address."
+        )
+    if kind in ("webcam", "url"):
+        engine.source["name"] = "Camera" if kind == "webcam" else "Network camera"
+    return engine
 
 
 camera_lock = threading.Lock()
@@ -828,13 +930,16 @@ def source(request: Request, body: Action):
     with camera_lock:
         kind, v = body.action, body.value
         lot = "replay" if kind in ("video", "dataset") else "live"
-        with lock:
+        with lock, site.transaction(write=True):
             gate(request)
             require(
                 not site.store.active(lot) and not site.store.active(site.camera),
                 "Finish active passes before switching feeds.",
             )
             if kind == "disconnect":
+                if site.shared:
+                    site.shared.select(site.camera, None, None)
+                    return {"lot": site.camera}
                 previous = site.engine
                 site.engine = None
         if kind == "disconnect":
@@ -848,6 +953,9 @@ def source(request: Request, body: Action):
                 and Path(v).suffix.lower() in (".mp4", ".mov", ".mkv", ".webm", ".avi"),
                 "Invalid video.",
             )
+            if site.shared and v.startswith("upload_"):
+                with lock:
+                    materialize(v)
             require(
                 (VIDEOS / v).is_file()
                 and (VIDEOS / v).resolve().parent == VIDEOS.resolve(),
@@ -864,36 +972,15 @@ def source(request: Request, body: Action):
             spec["lot"] = v
         else:
             require(kind == "picamera", "Unknown camera type.")
-        cfg = load_config()
-        cfg.update(
-            model_directory=str(MODELS),
-            ensemble_weights=site.metrics["ensemble_weights"],
-            ensemble_threshold=site.metrics["ensemble_threshold"],
-            local=True,
-        )
-        engine = Engine(cfg=cfg, store=Store(str(DATA / f"observations-{lot}.db")))
-        try:
-            ok, _ = engine.set_source(spec)
-            require(ok, "Camera returned no frames.")
-        except (
-            HTTPException,
-            OSError,
-            ImportError,
-            RuntimeError,
-            ValueError,
-            cv2.error,
-        ):
-            engine.stop()
-            raise HTTPException(
-                400, "Cannot open source. Check the file, camera or stream address."
-            )
-        if kind in ("webcam", "url"):
-            engine.source["name"] = "Camera" if kind == "webcam" else "Network camera"
-        with lock:
+        engine = open_engine(spec, lot)
+        with lock, site.transaction(write=True):
             old = site.engine
             if site.store.active(lot) or site.store.active(site.camera):
                 engine.stop()
                 raise HTTPException(409, "An active reservation prevents switching.")
+            if site.shared:
+                site.shared.select(lot, spec, engine)
+                return {"lot": lot}
             site.camera = lot
             site.engine = engine
             engine.start()
@@ -906,6 +993,8 @@ def source(request: Request, body: Action):
 def frame(request: Request, raw: bool = False):
     with lock:
         gate(request)
+        if site.shared:
+            return Response(site.shared.frame(raw), media_type="image/jpeg")
         e = site.engine
     require(e and e.raw is not None, "Camera loading", 404)
     return Response(e.snapshot_jpeg() if raw else e.jpeg, media_type="image/jpeg")
@@ -915,6 +1004,8 @@ def frame(request: Request, raw: bool = False):
 def detect(request: Request):
     with lock:
         gate(request)
+        if site.shared:
+            return site.shared.detect()
         e = site.engine
     require(e and e.raw is not None, "No image.")
     slots, _ = e.hough_preview()
@@ -929,7 +1020,7 @@ class Bay(BaseModel):
 
 @app.post("/local/layout")
 def save(request: Request, bays: list[Bay]):
-    with lock:
+    with lock, site.transaction(write=True):
         gate(request)
         e = site.engine
         require(e and not site.store.active(site.camera), "Finish active passes first.")
@@ -942,7 +1033,10 @@ def save(request: Request, bays: list[Bay]):
             all(0 <= x <= w and 0 <= y <= h for s in bays for x, y in s.poly),
             "Points outside image.",
         )
-        e.save_layout([s.model_dump() for s in bays])
+        if site.shared:
+            site.shared.edit(layout=[s.model_dump() for s in bays])
+        else:
+            e.save_layout([s.model_dump() for s in bays])
         return {"ok": True}
 
 

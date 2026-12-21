@@ -1,9 +1,15 @@
-"""Single-coordinator PostgreSQL storage for the laptop dashboards."""
+"""PostgreSQL storage with transaction-scoped coordination across replicas."""
 
+from contextlib import contextmanager
 import os
 import sqlite3
 from pathlib import Path
 from urllib.parse import urlsplit
+
+try:
+    import certifi
+except ImportError:
+    certifi = None
 
 import psycopg
 from dotenv import dotenv_values
@@ -47,7 +53,8 @@ class Postgres:
                     if local
                     else {
                         "sslmode": "verify-full",
-                        "sslrootcert": os.environ.get("ECOPARK_CA_BUNDLE", "system"),
+                        "sslrootcert": os.environ.get("ECOPARK_CA_BUNDLE")
+                        or (certifi.where() if certifi is not None else "system"),
                     }
                 ),
             )
@@ -78,13 +85,10 @@ class Postgres:
     def connect(self):
         conn = self.open_connection(self.url, self.local)
         try:
-            # One simulator and one settings cache may own this site at a time.
-            if not conn.execute(
-                "SELECT pg_try_advisory_lock(728155929) AS acquired"
-            ).fetchone()["acquired"]:
-                raise RuntimeError("EcoPark is already running on this database.")
             conn.execute("SET statement_timeout = '10s'")
-            conn.execute("CREATE SCHEMA IF NOT EXISTS ecopark")
+            with conn.transaction():
+                conn.execute("SELECT pg_advisory_xact_lock(728155930)")
+                conn.execute("CREATE SCHEMA IF NOT EXISTS ecopark")
             conn.execute("SET search_path TO ecopark")
         except Exception:
             conn.close()
@@ -94,8 +98,14 @@ class Postgres:
     def close(self):
         self.conn.close()
 
-    def transaction(self):
-        return self.conn.transaction()
+    @contextmanager
+    def transaction(self, *, schema=False):
+        if self.conn.closed:
+            self.connect()
+        with self.conn.transaction():
+            if schema:
+                self.conn.execute("SELECT pg_advisory_xact_lock(728155930)")
+            yield
 
     def execute(self, sql, args=()):
         # Only fixed application SQL uses qmark placeholders.
@@ -105,5 +115,5 @@ class Postgres:
             raise sqlite3.IntegrityError("Record conflict") from None
 
     def executescript(self, sql):
-        with self.transaction():
+        with self.transaction(schema=True):
             self.conn.execute(sql)

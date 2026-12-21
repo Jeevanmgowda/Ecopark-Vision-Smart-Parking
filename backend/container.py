@@ -1,4 +1,7 @@
-"""Vercel entry point for the same single-worker app as Start-EcoPark.ps1."""
+"""Vercel entry point for the desktop dashboards and shared Neon state."""
+
+import hashlib
+import re
 
 import os
 from urllib.parse import urlsplit
@@ -42,6 +45,30 @@ def configure():
         # No production migrations, simulator lock or account writes from a preview.
         env["ECOPARK_STORAGE"] = "sqlite"
         env["ECOPARK_PUBLIC_URL"] = "https://" + env["VERCEL_URL"]
+
+
+def rotate_admin(store):
+    """Consume an operator-provided salted verifier once, under the migration lock."""
+    value = os.environ.get("ECOPARK_ADMIN_ROTATION")
+    if not value:
+        return
+    if not re.fullmatch(r"[0-9a-f]{32}[.][0-9a-f]{64}", value):
+        raise RuntimeError("Invalid administrator rotation format")
+    marker = "admin_rotation:" + hashlib.sha256(value.encode()).hexdigest()
+    changed = store.db.execute(
+        "INSERT INTO migrations VALUES (?) ON CONFLICT DO NOTHING", (marker,)
+    )
+    if not changed.rowcount:
+        return
+    salt, digest = value.split(".")
+    updated = store.db.execute(
+        "UPDATE accounts SET salt=?,digest=? WHERE email='admin' AND role='admin'",
+        (salt, digest),
+    )
+    if updated.rowcount != 1:
+        raise RuntimeError("The primary administrator is missing")
+    store.db.execute("DELETE FROM tokens WHERE owner='admin'")
+    store.db.execute("DELETE FROM recovery WHERE email='admin'")
 
 
 def import_accounts(store):

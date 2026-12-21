@@ -1,0 +1,254 @@
+"""Committed checkpoints for dashboard replicas. No connection owns a lot."""
+
+import json
+import secrets
+import time
+import zlib
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+
+from .preferences import Preferences
+from .parking import require
+
+# Transactions updating bookings and simulation must see the latest committed state.
+# Camera inference has its own lock, so it never holds up bookings on other workers.
+LOT = 728155931
+CAMERA = 728155932
+
+
+def encode(value):
+    return zlib.compress(
+        json.dumps(
+            value, separators=(",", ":"), allow_nan=False, default=lambda x: x.item()
+        ).encode(),
+        1,
+    )
+
+
+def decode(blob):
+    return json.loads(zlib.decompress(blob))
+
+
+class Shared:
+    def __init__(self, site, open_engine):
+        self.site, self.db, self.open_engine = site, site.db, open_engine
+        self.detector = self.version = None
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS traffic (
+                id int PRIMARY KEY, stamp float8 DEFAULT 0, checkpoint bytea);
+            INSERT INTO traffic(id) VALUES (1) ON CONFLICT DO NOTHING;
+            CREATE TABLE IF NOT EXISTS camera_control (
+                id int PRIMARY KEY, lot text DEFAULT 'replay', version text,
+                spec text, method text DEFAULT 'ensemble', layout text);
+            INSERT INTO camera_control(id) VALUES (1) ON CONFLICT DO NOTHING;
+            CREATE UNLOGGED TABLE IF NOT EXISTS latest_frame (
+                id int PRIMARY KEY, version text, stamp float8, observation bytea,
+                jpeg bytea, raw bytea, cursor_data bytea);
+            CREATE TABLE IF NOT EXISTS camera_uploads (name text PRIMARY KEY, content bytea);
+            CREATE TABLE IF NOT EXISTS camera_layouts (name text PRIMARY KEY, layout text);
+        """)
+
+    def acquire(self, key, wait):
+        if wait:
+            self.db.execute("SELECT pg_advisory_xact_lock(?)", (key,))
+            return True
+        return self.db.execute(
+            "SELECT pg_try_advisory_xact_lock(?) AS ok", (key,)
+        ).fetchone()["ok"]
+
+    def restore(self):
+        row = self.db.execute("""
+            SELECT t.stamp,t.checkpoint,p.value,c.lot,c.version,f.observation
+            FROM traffic t CROSS JOIN camera_control c
+            LEFT JOIN preferences p ON p.id=1
+            LEFT JOIN latest_frame f ON c.version=f.version AND f.id=1
+            WHERE t.id=1 AND c.id=1""").fetchone()
+        s = self.site
+        s.config = (
+            Preferences.model_validate_json(row["value"])
+            if row["value"]
+            else Preferences()
+        )
+        s.camera = row["lot"]
+        s.engine = (
+            SimpleNamespace(**decode(row["observation"]))
+            if row["observation"]
+            else None
+        )
+        self.connected = bool(row["version"])
+        if row["checkpoint"]:
+            state = decode(row["checkpoint"])
+            s.sim, s.code, s.until, s.samples = state
+        else:
+            s.sim, s.code, s.until, s.samples = None, "", 0, {}
+        s.fresh_at = row["stamp"]
+
+    @contextmanager
+    def transaction(self, write=False, animate=False):
+        s = self.site
+        with self.db.transaction():
+            if write:
+                self.acquire(LOT, True)
+            self.restore()
+            interval = 0.12 if animate else 0.55
+
+            def due():
+                return time.time() - s.fresh_at >= interval or time.time() >= s.until
+
+            if not write and due():
+                # Followers can use the previous complete frame while one request advances it.
+                write = self.acquire(LOT, not s.sim or time.time() >= s.until)
+                if write:
+                    self.restore()
+            old = s.fresh_at, s.until
+            if write and due():
+                s.tick()
+            yield
+            if write and (s.fresh_at, s.until) != old:
+                self.db.execute(
+                    "UPDATE traffic SET stamp=?,checkpoint=? WHERE id=1",
+                    (s.fresh_at, encode([s.sim, s.code, s.until, s.samples])),
+                )
+
+    def close(self):
+        if self.detector:
+            self.detector.stop()
+            self.detector = self.version = None
+
+    def select(self, lot, spec, engine):
+        version = secrets.token_hex(16) if spec else None
+        name = engine.source["key"] if engine else ""
+        self.db.execute(
+            """UPDATE camera_control SET lot=?,version=?,spec=?,method='ensemble',
+            layout=(SELECT layout FROM camera_layouts WHERE name=?) WHERE id=1""",
+            (lot, version, json.dumps(spec) if spec else None, name),
+        )
+        self.db.execute("DELETE FROM latest_frame")
+        self.close()
+        self.detector, self.version = engine, version
+
+    def edit(self, method=None, layout=None):
+        require(self.connected, "Start a camera first.")
+        version = secrets.token_hex(16)
+        if layout is not None:
+            name = self.site.engine.source["key"]
+            self.db.execute(
+                """INSERT INTO camera_layouts VALUES(?,?) ON CONFLICT(name)
+                DO UPDATE SET layout=excluded.layout""",
+                (name, json.dumps(layout)),
+            )
+        self.db.execute(
+            """UPDATE camera_control SET version=?,method=COALESCE(?,method),
+            layout=COALESCE(?,layout) WHERE id=1""",
+            (version, method, json.dumps(layout) if layout is not None else None),
+        )
+        self.db.execute("DELETE FROM latest_frame")
+
+    def capture(self, lot=None):
+        # Only one contender computes a new observation. Raw and annotated JPEGs
+        # are kept with the same frame, never fetched for public dashboard reads.
+        with self.db.transaction():
+            if not self.acquire(CAMERA, False):
+                return
+            row = self.db.execute("""SELECT c.*, f.stamp,f.cursor_data FROM camera_control c
+                LEFT JOIN latest_frame f ON f.version=c.version AND f.id=1 WHERE c.id=1""").fetchone()
+            if row["version"] != self.version:
+                self.close()
+            if not row["version"] or (lot and lot != row["lot"]):
+                return
+            spec = json.loads(row["spec"])
+            interval = 0.5 if spec["kind"] == "dataset" else 0.3
+            if time.time() - (row["stamp"] or 0) < interval:
+                return
+            if not self.detector:
+                self.detector = self.open_engine(spec, row["lot"])
+                self.version = row["version"]
+            e = self.detector
+            if not e.clf:
+                e._init_models()
+                e.control({"method": row["method"]})
+                if row["layout"]:
+                    e.slots = json.loads(row["layout"])
+                    e.layout_mode = "saved"
+                    e._reset_metrics()
+            cursor = decode(row["cursor_data"]) if row["cursor_data"] else {}
+            if cursor:
+                e.conf = cursor["conf"]
+                vars(e.debouncer).update(cursor["smoother"])
+                if spec["kind"] == "dataset":
+                    e.src.i = cursor["index"]
+                elif spec["kind"] == "video" and e.src.frame_idx != cursor["index"]:
+                    e.src.cap.set(cv2.CAP_PROP_POS_FRAMES, cursor["index"])
+                    e.src.frame_idx = cursor["index"]
+            previous = e.frame_no
+            e._tick()
+            if e.frame_no == previous or not e.jpeg:
+                return
+            state = {
+                key: e.state.get(key)
+                for key in (
+                    "fps",
+                    "accuracy",
+                    "frame_size",
+                    "method",
+                    "clock",
+                    "alerts",
+                    "emissions",
+                    "source",
+                    "entrance",
+                    "meta",
+                    "eligible",
+                    "observed",
+                    "slots",
+                )
+            }
+            state["fps"] = round(1 / interval, 1)
+            view = dict(
+                slots=e.slots,
+                source=e.source,
+                paused=False,
+                state=state,
+                frame_size=e.frame_size,
+            )
+            cursor = dict(
+                index=getattr(e.src, "i", getattr(e.src, "frame_idx", 0)),
+                conf=e.conf,
+                smoother=vars(e.debouncer),
+            )
+            # An operator can switch sources mid-inference. Never publish an old revision.
+            self.db.execute(
+                """INSERT INTO latest_frame SELECT 1,version,?,?,?,?,?
+                FROM camera_control WHERE id=1 AND version=?
+                ON CONFLICT(id) DO UPDATE SET version=excluded.version,stamp=excluded.stamp,
+                observation=excluded.observation,jpeg=excluded.jpeg,raw=excluded.raw,
+                cursor_data=excluded.cursor_data""",
+                (
+                    time.time(),
+                    encode(view),
+                    e.jpeg,
+                    e.snapshot_jpeg(),
+                    encode(cursor),
+                    self.version,
+                ),
+            )
+
+    def frame(self, raw):
+        self.capture()
+        row = self.db.execute(
+            """SELECT CASE WHEN ? THEN f.raw ELSE f.jpeg END AS image
+            FROM camera_control c JOIN latest_frame f USING(version) WHERE c.id=1""",
+            (raw,),
+        ).fetchone()
+        require(row, "Camera loading", 404)
+        return row["image"]
+
+    def detect(self):
+        from ecopark.calibrate import calibrate
+
+        image = cv2.imdecode(
+            np.frombuffer(self.frame(True), np.uint8), cv2.IMREAD_COLOR
+        )
+        return calibrate(image)[0]
