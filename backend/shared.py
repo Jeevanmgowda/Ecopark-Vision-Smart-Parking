@@ -252,11 +252,12 @@ class Shared:
 
     def frame(self, raw):
         self.capture()
-        row = self.cam.execute(
-            """SELECT CASE WHEN ? THEN f.raw ELSE f.jpeg END AS image
-            FROM camera_control c JOIN latest_frame f USING(version) WHERE c.id=1""",
-            (raw,),
-        ).fetchone()
+        with self.camera_lock:  # the camera connection is never shared between threads
+            row = self.cam.execute(
+                """SELECT CASE WHEN ? THEN f.raw ELSE f.jpeg END AS image
+                FROM camera_control c JOIN latest_frame f USING(version) WHERE c.id=1""",
+                (raw,),
+            ).fetchone()
         require(row, "Camera loading", 404)
         return row["image"]
 

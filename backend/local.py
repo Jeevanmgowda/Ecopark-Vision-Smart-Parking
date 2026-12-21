@@ -141,6 +141,11 @@ class Lot:
                 raise RuntimeError("Simulation worker stopped")
             # A crashed worker restarts from the shared checkpoint (or fresh offline).
             self.worker.kill()
+            for pipe in (self.worker.stdin, self.worker.stdout):
+                try:
+                    pipe.close()
+                except OSError:  # unflushed input to the dead worker
+                    pass
             self.worker.wait()
             self.spawn()
 

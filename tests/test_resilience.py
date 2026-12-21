@@ -65,9 +65,11 @@ def test_inference_does_not_block_bookings(pg, monkeypatch):
         assert c.post("/local/source", json={"action": "video", "value": video}).is_success
         stop = threading.Event()
 
+        codes = []
+
         def hammer():
             while not stop.is_set():
-                c.get("/local/frame")
+                codes.append(c.get("/local/frame").status_code)
 
         with ThreadPoolExecutor(4) as pool:
             for _ in range(4):
@@ -85,6 +87,7 @@ def test_inference_does_not_block_bookings(pg, monkeypatch):
             slowest = max(slowest, time.perf_counter() - start)
             stop.set()
         assert slowest < 1.0, slowest
+        assert codes and max(codes) < 500, sorted(set(codes))
         assert c.get("/local/frame").content.startswith(b"\xff\xd8")
     finally:
         c.__exit__(None, None, None)
