@@ -81,6 +81,7 @@ type Snapshot = {
   >;
   camera: string;
   videos: string[];
+  uploadLimit: number;
   layout: Shape[];
   forecast: number[];
   forecastModel?: string;
@@ -1083,7 +1084,12 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
             disabled={busy}
             onChange={async (e) => {
               const file = e.target.files?.[0];
-              if (file) {
+              if (file && file.size > s.uploadLimit) {
+                msg(
+                  `Videos up to ${Math.floor(s.uploadLimit / 1e6)} MB can be uploaded here. Use the desktop app for longer recordings.`,
+                );
+                e.target.value = "";
+              } else if (file) {
                 const fd = new FormData();
                 fd.set("video", file);
                 wait(true);

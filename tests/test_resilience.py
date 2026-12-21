@@ -1,0 +1,159 @@
+"""Failure paths a single healthy replica never exercises."""
+
+import hashlib
+import os
+import secrets
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import psycopg
+from fastapi.testclient import TestClient
+
+from backend import container
+from test_postgres import pg  # noqa: F401
+from test_replicas import replica
+
+H = {"X-Eco": "1"}
+
+
+def admin_client(app, folder):
+    c = TestClient(app.app, headers=H).__enter__()
+    password = next(folder.glob("*/postgres-admin.txt")).read_text()
+    assert c.post(
+        "/local/action", json={"action": "login", "email": "admin", "password": password}
+    ).is_success
+    return c
+
+
+def test_worker_and_connection_recovery(pg):
+    a = replica(pg / "a")
+    c = admin_client(a, pg)
+    try:
+        a.site.worker.kill()
+        a.site.worker.wait()
+        assert c.post("/local/action", json={"action": "weather", "value": "night"}).is_success
+        assert c.get("/local/animation").json()["weather"] == "night"
+
+        # Neon suspends idle compute and drops sockets; the app must reconnect itself.
+        with psycopg.connect(os.environ["ECOPARK_DATABASE_URL"], autocommit=True) as db:
+            killed = db.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE application_name='EcoPark' AND pid<>pg_backend_pid()"
+            ).fetchall()
+        assert len(killed) >= 2
+        codes = [c.get("/local/state").status_code for _ in range(3)]
+        assert codes[-1] == 200 and codes.count(503) <= 1, codes
+    finally:
+        c.__exit__(None, None, None)
+
+
+def test_inference_does_not_block_bookings(pg, monkeypatch):
+    from ecopark.engine import Engine
+
+    tick = Engine._tick
+
+    def slow(self):
+        time.sleep(1.5)  # CPU inference on a 1-vCPU instance with a large lot
+        tick(self)
+
+    monkeypatch.setattr(Engine, "_tick", slow)
+    a = replica(pg / "a")
+    c = admin_client(a, pg)
+    try:
+        video = "camera_demo_ufpr05_cloudy_2013-03-14.mp4"
+        assert c.post("/local/source", json={"action": "video", "value": video}).is_success
+        stop = threading.Event()
+
+        def hammer():
+            while not stop.is_set():
+                c.get("/local/frame")
+
+        with ThreadPoolExecutor(4) as pool:
+            for _ in range(4):
+                pool.submit(hammer)
+            time.sleep(1)
+            driver = TestClient(a.app, headers=H)
+            slowest = 0
+            for _ in range(5):
+                start = time.perf_counter()
+                assert driver.get("/local/state").is_success
+                slowest = max(slowest, time.perf_counter() - start)
+            bay = driver.get("/local/state").json()["free"][0]
+            start = time.perf_counter()
+            assert driver.post("/local/action", json={"action": "reserve", "value": bay}).is_success
+            slowest = max(slowest, time.perf_counter() - start)
+            stop.set()
+        assert slowest < 1.0, slowest
+        assert c.get("/local/frame").content.startswith(b"\xff\xd8")
+    finally:
+        c.__exit__(None, None, None)
+
+
+def test_concurrent_container_startup(pg, monkeypatch):
+    """Two production-mode instances migrate and rotate the admin at the same time."""
+    password = secrets.token_hex(12)
+    salt = secrets.token_hex(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt.encode(), n=16384, r=8, p=1).hex()
+    with psycopg.connect(os.environ["ECOPARK_DATABASE_URL"], autocommit=True) as db:
+        db.execute("""
+            CREATE SCHEMA eco_web;
+            CREATE TABLE eco_web.accounts(email text,digest text,role text,name text,
+              vehicle text,preference text,backup text);""")
+        db.execute(
+            "INSERT INTO eco_web.accounts VALUES('admin',%s,'admin','Op','','Nearest',NULL)",
+            (salt + "." + digest,),
+        )
+    rotated = secrets.token_hex(12)
+    new_salt = secrets.token_hex(16)
+    verifier = hashlib.pbkdf2_hmac("sha256", rotated.encode(), new_salt.encode(), 600000).hex()
+    for key in ("ECOPARK_CONTAINER", "ECOPARK_PUBLIC_URL", "ECOPARK_BACKEND_URL"):
+        monkeypatch.setenv(key, "")
+    monkeypatch.setenv("ECOPARK_ADMIN_ROTATION", new_salt + "." + verifier)
+    container.configure()
+    origin = os.environ["ECOPARK_PUBLIC_URL"]
+    apps = [replica(pg / n) for n in "ab"]
+
+    def start(app):
+        return TestClient(app.app, base_url=origin, headers={**H, "Origin": origin}).__enter__()
+
+    with ThreadPoolExecutor(2) as pool:
+        clients = list(pool.map(start, apps))
+    try:
+        def login(c, pw):
+            return c.post("/local/action", json={"action": "login", "email": "admin", "password": pw})
+
+        assert login(clients[0], password).status_code == 401
+        assert login(clients[1], rotated).is_success
+        assert login(clients[0], rotated).is_success
+        with psycopg.connect(os.environ["ECOPARK_DATABASE_URL"]) as db:
+            assert db.execute(
+                "SELECT count(*) FROM ecopark.migrations WHERE name LIKE 'admin_rotation:%%'"
+            ).fetchone()[0] == 1
+    finally:
+        for c in clients:
+            c.__exit__(None, None, None)
+
+
+def test_rate_limit_keys_on_visitor_behind_proxy(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    from backend import local
+
+    monkeypatch.setenv("ECOPARK_CONTAINER", "1")
+    local.attempts.clear()
+
+    def request(ip):
+        return SimpleNamespace(
+            client=SimpleNamespace(host="10.0.0.1"), headers={"x-vercel-forwarded-for": ip}
+        )
+
+    for _ in range(15):
+        local.limit(request("203.0.113.5"), "account")
+    with pytest.raises(HTTPException):
+        local.limit(request("203.0.113.5"), "account")
+    local.limit(request("198.51.100.7"), "account")  # another visitor is unaffected
+    local.attempts.clear()

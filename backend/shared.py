@@ -33,8 +33,12 @@ def decode(blob):
 
 
 class Shared:
-    def __init__(self, site, open_engine):
+    def __init__(self, site, open_engine, camera_lock):
         self.site, self.db, self.open_engine = site, site.db, open_engine
+        # Inference gets its own connection so it never waits on, or blocks, bookings.
+        from .postgres import Postgres
+
+        self.cam, self.camera_lock = Postgres(site.db.url), camera_lock
         self.detector = self.version = None
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS traffic (
@@ -51,11 +55,12 @@ class Shared:
             CREATE TABLE IF NOT EXISTS camera_layouts (name text PRIMARY KEY, layout text);
         """)
 
-    def acquire(self, key, wait):
+    def acquire(self, key, wait, db=None):
+        db = db or self.db
         if wait:
-            self.db.execute("SELECT pg_advisory_xact_lock(?)", (key,))
+            db.execute("SELECT pg_advisory_xact_lock(?)", (key,))
             return True
-        return self.db.execute(
+        return db.execute(
             "SELECT pg_try_advisory_xact_lock(?) AS ok", (key,)
         ).fetchone()["ok"]
 
@@ -114,6 +119,7 @@ class Shared:
                 )
 
     def close(self):
+        # Callers hold camera_lock.
         if self.detector:
             self.detector.stop()
             self.detector = self.version = None
@@ -148,12 +154,21 @@ class Shared:
         self.db.execute("DELETE FROM latest_frame")
 
     def capture(self, lot=None):
+        # A busy local inference already produces the next frame: skip, do not queue.
+        if not self.camera_lock.acquire(blocking=False):
+            return
+        try:
+            self._capture(lot)
+        finally:
+            self.camera_lock.release()
+
+    def _capture(self, lot):
         # Only one contender computes a new observation. Raw and annotated JPEGs
         # are kept with the same frame, never fetched for public dashboard reads.
-        with self.db.transaction():
-            if not self.acquire(CAMERA, False):
+        with self.cam.transaction():
+            if not self.acquire(CAMERA, False, self.cam):
                 return
-            row = self.db.execute("""SELECT c.*, f.stamp,f.cursor_data FROM camera_control c
+            row = self.cam.execute("""SELECT c.*, f.stamp,f.cursor_data FROM camera_control c
                 LEFT JOIN latest_frame f ON f.version=c.version AND f.id=1 WHERE c.id=1""").fetchone()
             if row["version"] != self.version:
                 self.close()
@@ -164,7 +179,7 @@ class Shared:
             if time.time() - (row["stamp"] or 0) < interval:
                 return
             if not self.detector:
-                self.detector = self.open_engine(spec, row["lot"])
+                self.detector = self.open_engine(spec, row["lot"], self.cam)
                 self.version = row["version"]
             e = self.detector
             if not e.clf:
@@ -219,7 +234,7 @@ class Shared:
                 smoother=vars(e.debouncer),
             )
             # An operator can switch sources mid-inference. Never publish an old revision.
-            self.db.execute(
+            self.cam.execute(
                 """INSERT INTO latest_frame SELECT 1,version,?,?,?,?,?
                 FROM camera_control WHERE id=1 AND version=?
                 ON CONFLICT(id) DO UPDATE SET version=excluded.version,stamp=excluded.stamp,
@@ -237,7 +252,7 @@ class Shared:
 
     def frame(self, raw):
         self.capture()
-        row = self.db.execute(
+        row = self.cam.execute(
             """SELECT CASE WHEN ? THEN f.raw ELSE f.jpeg END AS image
             FROM camera_control c JOIN latest_frame f USING(version) WHERE c.id=1""",
             (raw,),

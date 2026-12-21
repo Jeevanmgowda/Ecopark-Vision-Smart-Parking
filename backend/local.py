@@ -42,6 +42,8 @@ VIDEOS = ROOT / "uploads"
 DIST = ROOT / "frontend/dist"
 lock = threading.RLock()
 attempts = defaultdict(deque)
+# The hosting proxy rejects request bodies over 4.5 MB before they reach the app.
+UPLOAD_LIMIT = 4_000_000 if os.getenv("ECOPARK_CONTAINER") == "1" else 250_000_000
 
 
 class Lot:
@@ -103,6 +105,18 @@ class Lot:
         self.until = 0
 
         self.samples = {}
+        self.spawn()
+        self.running = True
+        self.shared = Shared(self, open_engine, camera_lock) if self.pg else None
+        self.thread = None
+        if self.shared:
+            return
+        with self.store.transaction():
+            self.tick()
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def spawn(self):
         self.worker = subprocess.Popen(
             ["node", str(ROOT / "frontend/src/parking/worker.mjs")],
             stdin=subprocess.PIPE,
@@ -111,15 +125,24 @@ class Lot:
             encoding="utf8",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        self.running = True
-        self.shared = Shared(self, open_engine) if self.pg else None
-        self.thread = None
-        if self.shared:
-            return
-        with self.store.transaction():
-            self.tick()
-        self.thread = threading.Thread(target=self.loop, daemon=True)
-        self.thread.start()
+
+    def simulate(self, message):
+        for attempt in (0, 1):
+            try:
+                self.worker.stdin.write(message)
+                self.worker.stdin.flush()
+                line = self.worker.stdout.readline()
+                if line:
+                    return json.loads(line)
+            except (OSError, ValueError):
+                if attempt:
+                    raise
+            if attempt:
+                raise RuntimeError("Simulation worker stopped")
+            # A crashed worker restarts from the shared checkpoint (or fresh offline).
+            self.worker.kill()
+            self.worker.wait()
+            self.spawn()
 
     def transaction(self, write=False, animate=False):
         if self.shared:
@@ -148,7 +171,7 @@ class Lot:
                 f"SELECT * FROM bookings WHERE state IN {ACTIVE} ORDER BY id"
             )
             self.holds = [b["bay"] for b in bookings if b["lot"] == "demo"]
-        self.worker.stdin.write(
+        self.sim = self.simulate(
             json.dumps(
                 {
                     "action": action,
@@ -166,8 +189,6 @@ class Lot:
             )
             + "\n"
         )
-        self.worker.stdin.flush()
-        self.sim = json.loads(self.worker.stdout.readline())
         self.fresh_at = now
         if not sync:
             return
@@ -345,6 +366,7 @@ class Lot:
                 ),
                 camera=self.camera,
                 staff=records["staff"],
+                uploadLimit=UPLOAD_LIMIT,
             )
             if self.shared:
                 result["videos"] = sorted(
@@ -428,7 +450,9 @@ async def lifespan(app):
             finally:
                 site.db.close()
         if site.shared:
-            site.shared.close()
+            with camera_lock:
+                site.shared.close()
+            site.shared.cam.close()
         elif site.engine:
             site.engine.stop()
 
@@ -471,18 +495,29 @@ def issue(response, owner):
     )
 
 
+def client(request):
+    # Behind Vercel every socket peer is the proxy; it overwrites x-real-ip with the visitor.
+    if os.getenv("ECOPARK_CONTAINER") == "1":
+        headers = request.headers
+        forwarded = headers.get("x-vercel-forwarded-for") or headers.get("x-real-ip")
+        return (forwarded or request.client.host).split(",")[0].strip()
+    return request.client.host
+
+
 def limit(request, key):
+    # shortcut: counters are per instance, so N instances allow N x 15/min; move to Postgres if that matters.
     now = time.time()
+    address = client(request)
     if len(attempts) >= 4096:
         for address in list(attempts):
             if not attempts[address] or now - attempts[address][-1] > 60:
                 del attempts[address]
         require(
-            (request.client.host, key) in attempts or len(attempts) < 4096,
+            (address, key) in attempts or len(attempts) < 4096,
             "Try again later.",
             429,
         )
-    q = attempts[(request.client.host, key)]
+    q = attempts[(address, key)]
     while q and now - q[0] > 60:
         q.popleft()
     require(len(q) < 15, "Try again in a minute.", 429)
@@ -517,7 +552,7 @@ async def protect(request, call_next):
         ):
             return Response(status_code=411)
         upload_path = request.url.path == "/local/upload"
-        if int(length) > (250_065_536 if upload_path else 131072):
+        if int(length) > (UPLOAD_LIMIT + 65_536 if upload_path else 131072):
             return Response(status_code=413)
         if upload_path:
 
@@ -541,9 +576,9 @@ async def protect(request, call_next):
 @app.get("/local/state")
 def state(request: Request, lot: str = "demo", display: bool = False):
     require(lot in ("demo", "live", "replay"), "Unknown lot", 404)
+    if site.shared and lot != "demo":
+        site.shared.capture(lot)
     with lock:
-        if site.shared and lot != "demo":
-            site.shared.capture(lot)
         with site.transaction():
             user = ("", "guest") if display else identity(request)
             data = site.snapshot(lot, *user, time.time(), readonly=True)
@@ -851,8 +886,8 @@ def upload(request: Request, video: UploadFile):
     suffix = Path(video.filename or "").suffix.lower()
     require(
         suffix in (".mp4", ".mov", ".avi", ".webm", ".mkv")
-        and 0 < (video.size or 0) <= 250_000_000,
-        "Select a video up to 250 MB.",
+        and 0 < (video.size or 0) <= UPLOAD_LIMIT,
+        f"Select a video up to {UPLOAD_LIMIT // 1_000_000} MB.",
         400,
     )
     require(
@@ -878,22 +913,24 @@ def upload(request: Request, video: UploadFile):
     return {"name": dest.name}
 
 
-def materialize(name):
+def materialize(name, db=None):
     dest = VIDEOS / name
     if not dest.exists():
-        rows = site.rows("SELECT content FROM camera_uploads WHERE name=?", name)
+        rows = (db or site.db).execute(
+            "SELECT content FROM camera_uploads WHERE name=?", (name,)
+        ).fetchall()
         require(rows, "Video missing.", 404)
         temp = dest.with_suffix(".part")
         temp.write_bytes(rows[0]["content"])
         temp.replace(dest)
 
 
-def open_engine(spec, lot):
+def open_engine(spec, lot, db=None):
     kind = spec["kind"]
     if kind == "url":
         camera_url(spec["url"])
     if kind == "video" and Path(spec["path"]).name.startswith("upload_"):
-        materialize(Path(spec["path"]).name)
+        materialize(Path(spec["path"]).name, db)
     cfg = load_config()
     cfg.update(
         model_directory=str(MODELS),
@@ -993,9 +1030,9 @@ def source(request: Request, body: Action):
 def frame(request: Request, raw: bool = False):
     with lock:
         gate(request)
-        if site.shared:
-            return Response(site.shared.frame(raw), media_type="image/jpeg")
         e = site.engine
+    if site.shared:
+        return Response(site.shared.frame(raw), media_type="image/jpeg")
     require(e and e.raw is not None, "Camera loading", 404)
     return Response(e.snapshot_jpeg() if raw else e.jpeg, media_type="image/jpeg")
 
@@ -1004,9 +1041,9 @@ def frame(request: Request, raw: bool = False):
 def detect(request: Request):
     with lock:
         gate(request)
-        if site.shared:
-            return site.shared.detect()
         e = site.engine
+    if site.shared:
+        return site.shared.detect()
     require(e and e.raw is not None, "No image.")
     slots, _ = e.hough_preview()
     return slots
