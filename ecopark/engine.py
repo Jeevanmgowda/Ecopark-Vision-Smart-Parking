@@ -430,6 +430,11 @@ class Engine:
             decision = cutoff if method == "ensemble" else 0.5
             raw_pred = [int(v > decision) for v in p_active]
             shown = self.debouncer.update(np.clip(p_active - decision + 0.5, 0, 1)) if n else []
+            src = self.src
+            if src is not None and (src.kind == "dataset" or getattr(src, "metadata", {}).get("kind") == "pklot"):
+                # Each new frame is a different photo taken minutes later: smoothing across photos only
+                # kept departed cars on screen (and hid arrivals) for a photo or two.
+                shown = raw_pred
 
             # ---------------- ground truth & live accuracy
             truth = None

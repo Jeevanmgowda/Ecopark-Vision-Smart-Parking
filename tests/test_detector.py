@@ -98,7 +98,7 @@ def test_camera_calibration_applies_only_to_its_own_view():
     e.slots = [{"poly": sq(0)}] + [{"poly": sq(x)} for x in (300, 320, 340)]
     assert not e._offsets().any()  # one bay overlapping by chance is another camera
     shipped = json.load(open("models/camera_real/calibration.json"))["cameras"]
-    assert {c["camera"] for c in shipped} == {"UFPR04", "UFPR05"}
+    assert {c["camera"] for c in shipped} == {"PUCPR", "UFPR04", "UFPR05"}
     for c in shipped:
         assert len(c["polys"]) == len(c["offsets"]) and np.isfinite(c["offsets"]).all()
         assert not set(c["fit_days"]) & set(c["test_days"])

@@ -136,7 +136,7 @@ python train.py --epochs 8                        # -> models/*.joblib, models/c
 * **PKLot** (licensed under **CC BY 4.0**): de Almeida, P. R. L., Oliveira, L. S., Britto, A. S., Silva, E. J., & Koerich, A. L. (2015), *PKLot – A robust dataset for parking lot classification*, *Expert Systems with Applications*, 42(11), 4937–4949. 12,416 images from 3 lots (PUCPR, UFPR04, UFPR05) in sunny, cloudy, and rainy weather.
 * **CNRPark+EXT**: Amato, G., Carrara, F., Falchi, F., Gennaro, C., Meghini, C., & Vairo, C. (2017), *Deep learning for decentralized parking lot occupancy detection*, *Expert Systems with Applications*, 72, 327–334. ~150k patches from 9 cameras.
 * The test split **holds out an entire parking lot** (UFPR05, or CNRPark-B), which shows how well the models generalise to a camera they have never seen.
-* **Per-camera adaptation (UFPR05, UFPR04).** Two offline tools fit a model for one known camera, using its labelled PKLot days split by day: fit days, and test days that include every day the bundled recordings come from.
+* **Per-camera adaptation (UFPR05, UFPR04, PUCPR).** Two offline tools fit a model for one known camera, using its labelled PKLot days split by day: fit days, and test days that include every day the bundled recordings come from.
   * `python -m tools.calibrate_camera <CAMERA>` fits a per-bay correction for the generic ensemble and records the camera's bay outlines (UFPR04 was moved twice, so it has three views).
   * `python -m tools.finetune_camera <CAMERA>` fine-tunes the CNN on half of the fit days plus 20,000 generic training patches, picks the epoch and cutoff on the other half, and writes `models/camera_real/cameras/<camera>_cnn.onnx`.
 
@@ -144,8 +144,12 @@ python train.py --epochs 8                        # -> models/*.joblib, models/c
   |---|---|---|
   | UFPR05 (14 days): accuracy / empty shown occupied / cars missed | 85.8% / 27.9% / 0.9% | 99.2% / 0.9% / 0.7% |
   | UFPR04 (14 days) | 94.9% / 7.2% / 1.1% | 98.9% / 1.6% / 0.2% |
+  | PUCPR (19 days)\* | 99.1% / 1.4% / 0.3% | 99.7% / 0.2% / 0.3% |
 
-  These are same-camera, unseen-day results; the unseen-camera numbers above are for the generic models and are unchanged. The app uses a camera model only when at least half of a layout's bays match one of that camera's views, so other cameras are unaffected.
+  \*PUCPR is one of the generic models' training cameras, and its training patches were drawn from images on all days, so neither PUCPR column is a clean unseen-day estimate.
+
+  The UFPR rows are same-camera, unseen-day results; the unseen-camera numbers above are for the generic models and are unchanged. The app uses a camera model only when at least half of a layout's bays match one of that camera's views, so other cameras are unaffected.
+* **No smoothing across photos.** PKLot recordings and the photo replay show a different photo, taken minutes later, on every frame. The flicker smoother used to carry each bay over for one or two photos, which showed cars that had left as still parked (up to 13% of empty PUCPR bays) and hid new arrivals. Those sources now show each photo's own result; live video is still smoothed.
 * **Crop fix.** Bays turned about 45 degrees used to collapse to a sliver when cropped, so 35% of UFPR04 crops were flat squares; no other PKLot camera was affected. The generic UFPR04 numbers above use the corrected crops. `models/camera_real/metrics.json` validation figures for UFPR04, and the ensemble weights chosen on them, still come from the old crops.
 * To keep multi-GB datasets out of a cloud-synced folder, set `ECOPARK_DATA=D:\ecopark-data` before running these scripts and the app.
 * To download the bundled sample videos from a GitHub Release without cloning large LFS objects, run `python tools/fetch_assets.py`.

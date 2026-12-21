@@ -36,6 +36,8 @@ def main(lot="UFPR05"):
 
     with np.load(Path(data_root()) / "patches.npz", allow_pickle=False) as d:
         train = np.load(OUT / "split.npz")["train"]
+        # Patches of this camera carry no day, so they could come from its test days: leave them out.
+        train = train[d["group"][train].astype(str) != lot]
         pick = np.sort(rng.choice(train, GENERIC, replace=False))
         gX, gy = d["X"][pick], d["y"][pick].astype(int)
     allX = np.concatenate([gX, X])
