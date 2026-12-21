@@ -452,7 +452,7 @@ function Account({
             !hosted &&
             location.protocol === "http:" && (
               <small>
-                For the first login, use admin and the initial password in
+                For the first login, use admin and the initial password in{" "}
                 {s.postgres
                   ? "data/postgres-admin.txt"
                   : "data/local-admin.txt"}{" "}
