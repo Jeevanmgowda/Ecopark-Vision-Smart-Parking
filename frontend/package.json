@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "rolldown src/parking/traffic.mjs --format esm --file server/traffic.generated.mjs",
+    "prebuild": "node server/prepare.mjs && rolldown src/parking/traffic.mjs --format esm --file server/traffic.generated.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
@@ -15,6 +15,7 @@
     "@supabase/supabase-js": "^2.120.0",
     "jsqr": "^1.4.0",
     "lucide-react": "^1.94.0",
+    "onnxruntime-web": "^1.31.1",
     "pg": "^8.23.1",
     "qrcode.react": "^4.2.0",
     "react": "^19.3.1",

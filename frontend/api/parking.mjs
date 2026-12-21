@@ -1,4 +1,5 @@
 import pg from "pg";
+import { selectSource } from "../server/sources.mjs";
 import { account, random, hash, check, field } from "../server/accounts.mjs";
 import { initial, tick, sync, booking, configure } from "../server/lot.mjs";
 import models from "../server/metrics.json" with { type: "json" };
@@ -15,6 +16,8 @@ async function initialize(db) {
       CREATE TABLE IF NOT EXISTS eco_web.accounts(
         email text PRIMARY KEY, name text NOT NULL,digest text NOT NULL, role text NOT NULL DEFAULT 'driver',
         preference text DEFAULT 'Nearest',vehicle text DEFAULT '', recovery text,deadline float8);
+      CREATE TABLE IF NOT EXISTS eco_web.invitations(email text PRIMARY KEY, token text NOT NULL, expiry float8 NOT NULL);
+      ALTER TABLE eco_web.accounts ADD COLUMN IF NOT EXISTS backup text;
       CREATE TABLE IF NOT EXISTS eco_web.sessions(id text PRIMARY KEY,owner text NOT NULL,expiry float8 NOT NULL);
       CREATE INDEX IF NOT EXISTS eco_sessions_owner ON eco_web.sessions(owner);
       CREATE TABLE IF NOT EXISTS eco_web.lot(id integer PRIMARY KEY,data jsonb NOT NULL);
@@ -45,9 +48,16 @@ async function run(ctx, display) {
   if (
     endpoint === "security" ||
     (endpoint === "action" &&
-      ["login", "logout", "register", "staff", "profile"].includes(op))
+      ["login", "logout", "register", "joinAdmin", "staff", "profile"].includes(
+        op,
+      ))
   )
     return account(ctx);
+  if (endpoint === "source") {
+    check(role === "admin");
+    selectSource(ctx);
+    return { ok: true };
+  }
   if (endpoint === "settings") return configure(ctx);
   if (endpoint === "database") {
     check(role === "admin");
@@ -80,13 +90,20 @@ async function run(ctx, display) {
     "release",
   ].includes(op);
   const command = endpoint === "action" && !passAction;
-  if (endpoint === "animation") check(role === "admin");
+  if (endpoint === "animation") check(role === "admin" && !lot.source);
+  if (command)
+    check(!lot.source, "Switch back to the simulator from Camera first.", 409);
   tick(ctx, command);
   if (command && op === "reset")
     await q("DELETE FROM eco_web.history; DELETE FROM eco_web.samples");
   const data = await sync(ctx);
   if (endpoint === "action") {
     if (passAction) {
+      check(
+        data.fresh || op === "cancel" || op === "release",
+        "Camera unavailable.",
+        409,
+      );
       await booking(ctx, data.free);
       await sync(ctx);
     }
@@ -144,7 +161,7 @@ async function run(ctx, display) {
   if (role === "admin")
     Object.assign(data, {
       staff: await q(
-        "SELECT name,email,role FROM eco_web.accounts WHERE role<>'admin'",
+        "SELECT name,email,role FROM eco_web.accounts WHERE role<>'admin' ORDER BY email",
       ),
       models,
       camera: "demo",
@@ -159,7 +176,9 @@ export default async function handler(req, res) {
     tx = false;
   try {
     const endpoint = req.query.endpoint;
-    const post = ["action", "settings", "security"].includes(endpoint);
+    const post = ["action", "settings", "security", "source"].includes(
+      endpoint,
+    );
     check(
       post || ["state", "animation", "export", "database"].includes(endpoint),
       "Use the desktop service for camera operations.",
@@ -223,7 +242,8 @@ export default async function handler(req, res) {
         [key, windowStart],
       );
       check(
-        r.attempts <= (endpoint === "action" ? 45 : 15),
+        r.attempts <=
+          (endpoint === "action" || endpoint === "source" ? 45 : 15),
         "Try again in one minute.",
         429,
       );
@@ -265,10 +285,14 @@ export default async function handler(req, res) {
       },
     };
     const last = lot.last;
+    const lastSample = lot.sample;
+    const oldPasses = JSON.stringify(lot.passes);
     const data = await run(ctx, req.query.display === "true");
     if (
       post ||
+      lastSample !== lot.sample ||
       last !== lot.last ||
+      oldPasses !== JSON.stringify(lot.passes) ||
       lot.until === ctx.now + lot.config.rotation
     )
       await q("UPDATE eco_web.lot SET data=$1 WHERE id=1", [lot]);
@@ -296,12 +320,9 @@ export default async function handler(req, res) {
     if (tx) await db.query("ROLLBACK").catch(() => {});
     if (!err.publicMessage)
       console.error("EcoPark storage", err.code || err.name);
-    res
-      .status(err.publicMessage ? err.status : 503)
-      .json({
-        detail:
-          err.publicMessage || "Parking service unavailable. Please retry.",
-      });
+    res.status(err.publicMessage ? err.status : 503).json({
+      detail: err.publicMessage || "Parking service unavailable. Please retry.",
+    });
   } finally {
     db?.release();
   }

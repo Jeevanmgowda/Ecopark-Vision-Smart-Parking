@@ -1,3 +1,4 @@
+import Library, { type Source } from "./Library";
 import { Appearance, Password, Settings, type Config } from "./Preferences";
 import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
@@ -54,6 +55,7 @@ type Profile = {
 type Shape = { id: string; poly: number[][]; type: string };
 type Snapshot = {
   postgres?: boolean;
+  source?: Source;
   lot: string;
   role: string;
   profile: Profile | null;
@@ -102,7 +104,9 @@ const route = location.pathname;
 const display = route === "/display";
 const admin = ["/admin", "/staff"].includes(route);
 const hosted = import.meta.env.VITE_ECOPARK_HOSTED === "1";
-const lot = hosted ? "demo" : new URLSearchParams(location.search).get("lot") || "demo";
+const lot = hosted
+  ? "demo"
+  : new URLSearchParams(location.search).get("lot") || "demo";
 const lots: Record<string, string> = {
   demo: "Demo lot",
   replay: "Camera replay",
@@ -153,7 +157,7 @@ function Brand() {
   );
 }
 function LotPicker() {
-  if (hosted) return <span className="status">Shared simulator · Neon</span>;
+  if (hosted) return <span className="status">Shared lot · Neon</span>;
   return (
     <select
       aria-label="Parking source"
@@ -309,11 +313,18 @@ function Account({
   const [signup, set] = useState(false);
   const [security, secure] = useState(false);
   const p = s.profile;
+  const invite = hosted && route === "/admin";
   return (
     <section className="panel stack">
       <div className="between">
         <h2>
-          {p ? "My account" : signup ? "Create driver account" : "Sign in"}
+          {p
+            ? "My account"
+            : signup
+              ? invite
+                ? "Create administrator account"
+                : "Create driver account"
+              : "Sign in"}
         </h2>
         <button className="plain" aria-label="Close account" onClick={close}>
           <X />
@@ -337,7 +348,13 @@ function Account({
               ) as Record<string, string>;
               if (
                 await act(
-                  p ? "profile" : signup ? "register" : "login",
+                  p
+                    ? "profile"
+                    : signup
+                      ? invite
+                        ? "joinAdmin"
+                        : "register"
+                      : "login",
                   "",
                   fields,
                 )
@@ -369,13 +386,23 @@ function Account({
                     type={signup ? "email" : "text"}
                   />
                 </label>
+                {signup && invite && (
+                  <label>
+                    Administrator invitation code
+                    <input required name="code" autoComplete="one-time-code" />
+                    <small>
+                      Ask a signed-in administrator to generate a code for this
+                      email in Settings → Team.
+                    </small>
+                  </label>
+                )}
                 <label>
                   Password
                   <input
                     name="password"
                     required
                     type="password"
-                    minLength={8}
+                    minLength={signup && invite ? 10 : 8}
                     autoComplete={signup ? "new-password" : "current-password"}
                   />
                 </label>
@@ -411,15 +438,22 @@ function Account({
             <button className="soft" onClick={() => act("logout").then(close)}>
               Sign out
             </button>
-          ) : admin ? null : (
+          ) : admin && !invite ? null : (
             <button className="plain" onClick={() => set(!signup)}>
-              {signup ? "Sign in instead" : "Create a driver account"}
+              {signup
+                ? "Sign in instead"
+                : invite
+                  ? "Create administrator account"
+                  : "Create a driver account"}
             </button>
           )}
           {route === "/admin" && !p && !hosted && (
             <small>
               For the first login, use admin and the initial password in
-              {s.postgres ? "data/postgres-admin.txt" : "data/local-admin.txt"} on the host laptop.
+              {s.postgres
+                ? "data/postgres-admin.txt"
+                : "data/local-admin.txt"}{" "}
+              on the host laptop.
             </small>
           )}
           {p && <Appearance />}
@@ -444,11 +478,11 @@ function MapView({
   pick: (id: string) => void;
 }) {
   const target = s.bays.find((b) => b.id === selected);
-  const [list, change] = useState(lot !== "demo");
+  const [list, change] = useState(!!s.source || lot !== "demo");
   return (
     <section className="panel mapPanel">
       <div className="between">
-        <h2>Parking spaces</h2>
+        <h2>{s.source?.title || "Parking spaces"}</h2>
         <div className="switch">
           {["Map", "List"].map((v, i) => (
             <button
@@ -481,8 +515,12 @@ function MapView({
           ))}
         </div>
       ) : (
-        <div className={"lotmap " + (lot === "demo" ? "virtual" : "photo")}>
-          {lot === "demo" && (
+        <div
+          className={
+            "lotmap " + (!s.source && lot === "demo" ? "virtual" : "photo")
+          }
+        >
+          {!s.source && lot === "demo" && (
             <>
               <span className="entrance">↑ IN</span>
               <span className="exit">OUT ↑</span>
@@ -572,7 +610,7 @@ function Driver({ s, act }: { s: Snapshot; act: Action }) {
             </strong>
             {target && s.fresh && (
               <p>
-                {lot === "demo"
+                {!s.source && lot === "demo"
                   ? "From the entrance, turn right at the " +
                     (target.aisle! > 0.5 ? "first" : "second") +
                     " aisle · " +
@@ -722,7 +760,7 @@ function Entrance({ s }: { s: Snapshot }) {
       <div className="sign">
         <div>
           <small>
-            {s.config.name} · {lots[lot]} · ENTRANCE
+            {s.config.name} · {s.source?.title || lots[lot]} · ENTRANCE
           </small>
           <strong>{s.fresh ? s.free.length : "–"}</strong>
           <h1>
@@ -739,17 +777,27 @@ function Entrance({ s }: { s: Snapshot }) {
           )}
         </div>
         <section className="center">
-          {s.code ? <>
-          <Code
-            value={
-              (s.base || location.origin) + link("/driver") + "#check=" + s.code
-            }
-            size={240}
-          />
-          <h2>Check in at the gate</h2>
-          <b>{s.code}</b>
-          <p>Code refreshes in {countdown(s.until - s.now)}</p>
-          </> : <><h2>Check in at the entrance</h2><a href={link("/staff")}>Staff sign-in to enable the gate code</a></>}
+          {s.code ? (
+            <>
+              <Code
+                value={
+                  (s.base || location.origin) +
+                  link("/driver") +
+                  "#check=" +
+                  s.code
+                }
+                size={240}
+              />
+              <h2>Check in at the gate</h2>
+              <b>{s.code}</b>
+              <p>Code refreshes in {countdown(s.until - s.now)}</p>
+            </>
+          ) : (
+            <>
+              <h2>Check in at the entrance</h2>
+              <a href={link("/staff")}>Staff sign-in to enable the gate code</a>
+            </>
+          )}
         </section>
       </div>
     </main>
@@ -777,7 +825,11 @@ function Simulator({ act }: { act: Action }) {
       if (!end)
         setTimeout(
           next,
-          hosted ? 650 : document.documentElement.classList.contains("reduce") ? 500 : 70,
+          hosted
+            ? 650
+            : document.documentElement.classList.contains("reduce")
+              ? 500
+              : 70,
         );
     }
     next();
@@ -1256,8 +1308,8 @@ function Reports({ s }: { s: Snapshot }) {
           </>
         )}
         <small>
-          {lots[lot]} · Latest {s.stats.length} readings, sampled every 10
-          seconds when available
+          {s.source?.title || lots[lot]} · Latest {s.stats.length} readings,
+          sampled every 10 seconds when available
         </small>
       </section>
       <section className="panel stack">
@@ -1363,6 +1415,12 @@ function Admin({ s, act }: { s: Snapshot; act: Action }) {
           <h1>{page}</h1>
           <LotPicker />
         </div>
+        {s.source && (
+          <p className="notice">
+            Shared lot · {s.source.title}{" "}
+            {s.source.playing ? "· Replaying" : ""}
+          </p>
+        )}
         {s.fresh && s.free.length <= s.config.lowSpaces && (
           <div className="notice">
             Low availability · {s.free.length} spaces available
@@ -1399,14 +1457,24 @@ function Admin({ s, act }: { s: Snapshot; act: Action }) {
           </>
         )}
         {page === "Simulator" &&
-          (lot === "demo" ? (
+          (!s.source && lot === "demo" ? (
             <Simulator act={act} />
           ) : (
-            <a className="button" href="/admin?lot=demo#Simulator">
-              Switch to demo lot
+            <a
+              className="button"
+              href={hosted ? "#Camera" : "/admin?lot=demo#Simulator"}
+            >
+              {hosted
+                ? "Restore the simulator in Camera"
+                : "Switch to demo lot"}
             </a>
           ))}
-        {page === "Camera" && (hosted ? <section className="panel stack"><h2>Camera capture runs on the desktop</h2><p>Open Start-EcoPark.cmd on the camera host to calibrate a webcam, replay a recording or connect an approved stream. This shared online lot uses simulated traffic.</p><button onClick={() => tab("Simulator")}>Open simulator</button></section> : <CameraPage s={s} act={act} />)}
+        {page === "Camera" &&
+          (hosted ? (
+            <Library manage source={s.source} />
+          ) : (
+            <CameraPage s={s} act={act} />
+          ))}
         {page === "Reservations" && <Desk s={s} act={act} />}
         {page === "Reports" && <Reports s={s} />}
         {page === "Settings" && (
@@ -1458,7 +1526,8 @@ function Home({ s }: { s: Snapshot }) {
       <section className="hero">
         <div>
           <small>
-            {lots[lot]} · {s.fresh ? "Connected" : "Awaiting source"}
+            {s.source?.title || lots[lot]} ·{" "}
+            {s.fresh ? "Connected" : "Awaiting source"}
           </small>
           <h1>
             {s.config.name === "EcoPark Vision"
@@ -1489,6 +1558,12 @@ function Home({ s }: { s: Snapshot }) {
       </section>
       <div className="between">
         <h2>Choose your dashboard</h2>
+        {hosted && (
+          <a className="button" href="/?library=1">
+            <Camera size={18} />
+            Recordings & datasets
+          </a>
+        )}
         <LotPicker />
       </div>
       <div className="portals">
@@ -1694,6 +1769,24 @@ function DriverDashboard({ s, act }: { s: Snapshot; act: Action }) {
 }
 
 export default function Local() {
+  return hosted &&
+    route === "/" &&
+    new URLSearchParams(location.search).has("library") ? (
+    <>
+      <header>
+        <div className="bar">
+          <Brand />
+        </div>
+      </header>
+      <main>
+        <Library />
+      </main>
+    </>
+  ) : (
+    <Dashboards />
+  );
+}
+function Dashboards() {
   const [s, show] = useState<Snapshot>();
   useEffect(() => {
     document.documentElement.classList.toggle(

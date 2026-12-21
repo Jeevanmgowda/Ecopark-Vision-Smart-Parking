@@ -1,5 +1,9 @@
 # EcoPark Vision
 
+**[Browse the hosted camera library](https://ecopark-vision-smart-parking.vercel.app/?library=1)** · Explore 25 recordings, 3,985 PKLot photographs and 104,239 labeled parking crops. Web copies are compressed. The gallery distinguishes the model splits from excluded samples. Rebuild from the original local data and trained models with `python -m tools.export_web_replays`, `python -m tools.export_library videos` and `python -m tools.export_library` before building the frontend.
+
+In the hosted admin dashboard, open Camera to share a labeled recording or a browser camera analysis with the other dashboards. Switch sources when there are no active passes. Select Restore simulator when finished. In Settings, use Team to invite an administrator. The recipient can use the invitation on the administrator login screen. Under Security, generate a recovery key and save it privately before you need to reset a forgotten password.
+
 **[Start the local prototype](docs/LOCAL.md)** · Run `Start-EcoPark.cmd` on this laptop. For a fresh install use `Start-EcoPark.cmd -Build`. Open [Driver](http://127.0.0.1:8077/driver), [Admin](http://127.0.0.1:8077/admin) and [Entrance](http://127.0.0.1:8077/display). The local system uses SQLite, trained camera models and a shared simulator. It works without Supabase credentials.
 
 **[Use Neon PostgreSQL](docs/POSTGRES.md)** · Configure the direct server URL in `backend/.env` and run `Start-Postgres.cmd` for all four dashboards on port 8078. The offline demo remains separate on 8077.

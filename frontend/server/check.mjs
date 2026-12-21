@@ -108,4 +108,75 @@ assert.equal((await admin("animation")).slots.length, 24);
 console.log(
   "Shared state, booking race, check-in, login, recovery, access and settings passed.",
 );
+const another = browser();
+const account = {
+  name: "Second administrator",
+  email: "operations@example.org",
+  password,
+  action: "joinAdmin",
+};
+assert.equal(
+  (await another("action", { ...account, code: "wrong" })).code,
+  400,
+);
+const invitation = await admin("security", {
+  action: "invite",
+  current: password,
+  email: account.email,
+});
+assert.equal(
+  (await another("action", { ...account, code: invitation.code })).code,
+  200,
+);
+assert.equal((await another()).role, "admin");
+assert.equal(
+  (await browser()("action", { ...account, code: invitation.code })).code,
+  400,
+);
+const key = await another("security", { action: "backup", current: password });
+const reset = {
+  action: "reset",
+  email: account.email,
+  password: password + "3",
+  code: key.code,
+};
+assert.equal((await browser()("security", reset)).code, 200);
+assert.equal((await browser()("security", reset)).code, 400);
+assert.equal((await another()).role, "guest");
+assert.equal(
+  (
+    await another("action", {
+      action: "login",
+      email: account.email,
+      password: reset.password,
+    })
+  ).code,
+  200,
+);
+const source = {
+  id: "camera_demo_ufpr05_cloudy_2013-03-14",
+  frame: 2,
+  playing: false,
+};
+assert.equal((await browser()("source", source)).code, 403);
+assert.equal((await admin("source", source)).code, 409);
+assert.equal((await admin("action", { action: "reset" })).code, 200);
+assert.equal((await admin("source", source)).code, 200);
+assert.equal((await driver()).bays.length, 40);
+assert.equal((await another("state", null, "true")).source.frame, 2);
+assert.equal(
+  (
+    await admin("source", {
+      id: "live",
+      bays: [{ x: 0.1, y: 0.65, occupied: false }],
+    })
+  ).code,
+  200,
+);
+assert.deepEqual((await driver()).free, ["L-1"]);
+assert.equal((await admin("source", { id: "demo" })).code, 200);
+assert.equal((await driver()).bays.length, 24);
+console.log(
+  "Admin invitation, one-time recovery, shared clip and camera selection passed.",
+);
 process.exit(0);

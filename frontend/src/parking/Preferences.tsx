@@ -91,14 +91,15 @@ export function Password({
         {mode === "reset" ? (
           <>
             <p>
-              Ask your administrator for a one-time code. It expires in 10
-              minutes.
+              {import.meta.env.VITE_ECOPARK_HOSTED === "1"
+                ? "Administrators use their saved recovery key. Drivers and attendants can request a 10-minute code from an administrator."
+                : "Ask your administrator for a one-time code. It expires in 10 minutes."}
             </p>
             <label>
-              Account email
+              Email or admin username
               <input
                 required
-                type="email"
+                type="text"
                 name="email"
                 autoComplete="username"
               />
@@ -180,7 +181,8 @@ export function Password({
       {mode === "reset" && import.meta.env.VITE_ECOPARK_HOSTED !== "1" && (
         <small>
           Forgot the administrator password? On the host laptop, run
-          Reset-Admin.cmd for offline mode or Reset-Postgres-Admin.cmd for PostgreSQL.
+          Reset-Admin.cmd for offline mode or Reset-Postgres-Admin.cmd for
+          PostgreSQL.
         </small>
       )}
       {msg && (
@@ -192,6 +194,70 @@ export function Password({
   );
 }
 
+function AdminCodes({ invite = false }: { invite?: boolean }) {
+  const [msg, set] = useState(""),
+    [busy, lock] = useState(false);
+  return (
+    <form
+      className="panel stack"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget,
+          fields = Object.fromEntries(new FormData(form));
+        lock(true);
+        set("");
+        try {
+          const r = await request("security", {
+            action: invite ? "invite" : "backup",
+            ...fields,
+          });
+          set(r.code);
+          form.reset();
+        } catch (e) {
+          set((e as Error).message);
+        } finally {
+          lock(false);
+        }
+      }}
+    >
+      <h2>
+        {invite ? "Invite an administrator" : "Administrator recovery key"}
+      </h2>
+      <p>
+        {invite
+          ? "Use a new email address. Share the invitation privately. It gives full administrator access and expires in 30 minutes."
+          : "Save your one-time key somewhere private. A new key or password change invalidates the old key. Use Forgot password with your username or email."}
+      </p>
+      {invite && (
+        <label>
+          New administrator email
+          <input type="email" required name="email" maxLength={120} />
+        </label>
+      )}
+      <label>
+        Confirm your password
+        <input
+          type="password"
+          required
+          name="current"
+          autoComplete="current-password"
+        />
+      </label>
+      <button disabled={busy}>
+        {invite ? "Generate invitation" : "Generate recovery key"}
+      </button>
+      {msg && (
+        <p
+          className="notice"
+          style={{ overflowWrap: "anywhere" }}
+          role="status"
+        >
+          {msg}
+        </p>
+      )}
+    </form>
+  );
+}
 function Storage() {
   const [db, show] = useState<DbInfo>();
   const [msg, set] = useState("");
@@ -206,10 +272,16 @@ function Storage() {
   useEffect(() => {
     let active = true;
     request("database").then(
-      (data) => { if (active) show(data); },
-      (error) => { if (active) set(error.message); },
+      (data) => {
+        if (active) show(data);
+      },
+      (error) => {
+        if (active) set(error.message);
+      },
     );
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
   return (
     <section className="panel stack">
@@ -227,7 +299,9 @@ function Storage() {
           <div className="notice">
             {db.engine} ·{" "}
             {db.integrity === "ok"
-              ? db.engine === "SQLite" ? "Connected · Integrity check passed" : "Connected · Query succeeded"
+              ? db.engine === "SQLite"
+                ? "Connected · Integrity check passed"
+                : "Connected · Query succeeded"
               : db.integrity}{" "}
             · {new Date(db.checked * 1000).toLocaleTimeString()}
           </div>
@@ -246,31 +320,36 @@ function Storage() {
         </>
       )}
       {db && db.engine !== "SQLite" && (
-        <p>All dashboards use this PostgreSQL database. Offline demo data stays separate. Manage backups with your database provider.</p>
+        <p>
+          All dashboards use this PostgreSQL database. Offline demo data stays
+          separate. Manage backups with your database provider.
+        </p>
       )}
-      {db?.engine === "SQLite" && <>
-      <p>
-        Local mode stores accounts, settings, reservations and readings in
-        data/local.sqlite. Cloud sync is off.
-      </p>
-      <h3>Local backup</h3>
-      <p>
-        Save a verified copy on the laptop. Sessions and recovery codes are
-        excluded. Keep the file private.
-      </p>
-      <button
-        onClick={async () => {
-          try {
-            set("Saved " + (await request("backup", {})).file);
-          } catch (e) {
-            set((e as Error).message);
-          }
-        }}
-      >
-        <Archive />
-        Create backup
-      </button>
-      </>}
+      {db?.engine === "SQLite" && (
+        <>
+          <p>
+            Local mode stores accounts, settings, reservations and readings in
+            data/local.sqlite. Cloud sync is off.
+          </p>
+          <h3>Local backup</h3>
+          <p>
+            Save a verified copy on the laptop. Sessions and recovery codes are
+            excluded. Keep the file private.
+          </p>
+          <button
+            onClick={async () => {
+              try {
+                set("Saved " + (await request("backup", {})).file);
+              } catch (e) {
+                set((e as Error).message);
+              }
+            }}
+          >
+            <Archive />
+            Create backup
+          </button>
+        </>
+      )}
       {msg && <p role="status">{msg}</p>}
     </section>
   );
@@ -370,9 +449,11 @@ export function Settings({
         <section className="panel stack">
           <h2>Administrator security</h2>
           <Password mode="change" />
+          {import.meta.env.VITE_ECOPARK_HOSTED === "1" && <AdminCodes />}
         </section>
       ) : page === "Team" ? (
         <section className="panel stack">
+          {import.meta.env.VITE_ECOPARK_HOSTED === "1" && <AdminCodes invite />}
           <h2>Team access and password recovery</h2>
           <p>
             Promote registered drivers to attendants. Verify the account holder

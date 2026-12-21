@@ -1,3 +1,4 @@
+import { observe } from "./sources.mjs";
 import { advance } from "./traffic.generated.mjs";
 import { check, field, random, pin } from "./accounts.mjs";
 export function initial() {
@@ -81,6 +82,7 @@ export function tick({ lot, now, op, input, role }, command = false) {
     lot.code = pin();
     lot.until = now + lot.config.rotation;
   }
+  if (lot.source) return;
   if (command || now - lot.last >= 0.25) {
     lot.sim = advance(
       lot.sim,
@@ -104,23 +106,26 @@ function note(lot, now, b) {
   lot.events.length = Math.min(40, lot.events.length);
 }
 export async function sync({ lot, now, q }) {
-  const bays = lot.sim.slots
-    .map((s) => ({
-      id: s.id,
-      state:
-        s.state === "occupied"
-          ? "occupied"
-          : s.state === "verifying" ||
-              s.occupyingVehicleId ||
-              (s.reservedByVehicleId && s.reservedByVehicleId !== "hold")
-            ? "moving"
-            : "free",
-      distance: s.distanceMeters,
-      x: s.cx / 960,
-      y: s.cy / 580,
-      aisle: s.aisleY / 580,
-    }))
-    .sort((a, b) => a.distance - b.distance);
+  const feed = lot.source ? observe(lot, now) : null;
+  const bays =
+    feed?.bays ??
+    lot.sim.slots
+      .map((s) => ({
+        id: s.id,
+        state:
+          s.state === "occupied"
+            ? "occupied"
+            : s.state === "verifying" ||
+                s.occupyingVehicleId ||
+                (s.reservedByVehicleId && s.reservedByVehicleId !== "hold")
+              ? "moving"
+              : "free",
+        distance: s.distanceMeters,
+        x: s.cx / 960,
+        y: s.cy / 580,
+        aisle: s.aisleY / 580,
+      }))
+      .sort((a, b) => a.distance - b.distance);
   for (const b of lot.passes) {
     const seen = bays.find((x) => x.id === b.bay)?.state;
     const old = b.state;
@@ -162,7 +167,7 @@ export async function sync({ lot, now, q }) {
     const slot = bays.find((s) => s.id === b.bay);
     if (slot && slot.state !== "occupied") slot.state = "held";
   }
-  if (!lot.sample || now - lot.sample >= 10) {
+  if (feed?.fresh !== false && (!lot.sample || now - lot.sample >= 10)) {
     await q("INSERT INTO eco_web.samples VALUES($1,$2,$3,$4)", [
       now,
       used,
@@ -178,7 +183,8 @@ export async function sync({ lot, now, q }) {
     used,
     now,
     config: lot.config,
-    fresh: true,
+    fresh: feed?.fresh ?? true,
+    source: feed?.source,
   };
 }
 export async function booking(ctx, free) {
