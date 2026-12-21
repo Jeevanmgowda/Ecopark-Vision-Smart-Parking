@@ -77,3 +77,5 @@ def test_container(pg, monkeypatch):
             time.sleep(0.1)
         else:
             raise AssertionError("No camera frame")
+        assert c.post("/local/source", json={"action": "disconnect"}).is_success
+        (pg / "observations-replay.db").unlink()

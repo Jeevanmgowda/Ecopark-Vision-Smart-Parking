@@ -55,6 +55,7 @@ class Engine:
         self.status = "initializing"
         self.status_msg = "Loading AI models ..."
         self.running = False
+        self.worker = None
         self.jpeg = None
         self.raw = None
         self.frame_size = (self.cfg["frame"]["width"], self.cfg["frame"]["height"])
@@ -75,12 +76,17 @@ class Engine:
     # ================================================================ lifecycle
     def start(self):
         self.running = True
-        threading.Thread(target=self._run, daemon=True).start()
+        self.worker = threading.Thread(target=self._run, daemon=True)
+        self.worker.start()
 
     def stop(self):
         self.running = False
+        if self.worker and self.worker is not threading.current_thread():
+            self.worker.join(timeout=3)
         with self.lock:
             self._close_src()
+            if self.cfg.get("local") and isinstance(self.store, Store):
+                self.store.close()
 
     def _select_default_source(self):
         if self.source.get("kind") != "sim":

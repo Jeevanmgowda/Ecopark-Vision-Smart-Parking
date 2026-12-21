@@ -28,6 +28,10 @@ class Store:
         self.conn.executescript(SCHEMA)
         self.conn.commit()
 
+    def close(self):
+        with self.lock:
+            self.conn.close()
+
     def _exec(self, sql, args=()):
         with self.lock:
             self.conn.execute(sql, args)
