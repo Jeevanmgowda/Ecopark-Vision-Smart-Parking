@@ -151,7 +151,14 @@ class Shared:
             layout=COALESCE(?,layout) WHERE id=1""",
             (version, method, json.dumps(layout) if layout is not None else None),
         )
+        # Keep the replay position; the annotated frame and smoothing belong to the old settings.
+        row = self.db.execute("SELECT cursor_data FROM latest_frame WHERE id=1").fetchone()
         self.db.execute("DELETE FROM latest_frame")
+        if row and row["cursor_data"]:
+            self.db.execute(
+                "INSERT INTO latest_frame(id,version,stamp,cursor_data) VALUES(1,?,0,?)",
+                (version, encode({"index": decode(row["cursor_data"])["index"]})),
+            )
 
     def capture(self, lot=None):
         # A busy local inference already produces the next frame: skip, do not queue.
@@ -191,8 +198,9 @@ class Shared:
                     e._reset_metrics()
             cursor = decode(row["cursor_data"]) if row["cursor_data"] else {}
             if cursor:
-                e.conf = cursor["conf"]
-                vars(e.debouncer).update(cursor["smoother"])
+                if "conf" in cursor:
+                    e.conf = cursor["conf"]
+                    vars(e.debouncer).update(cursor["smoother"])
                 if spec["kind"] == "dataset":
                     e.src.i = cursor["index"]
                 elif spec["kind"] == "video" and e.src.frame_idx != cursor["index"]:
@@ -258,7 +266,7 @@ class Shared:
                 FROM camera_control c JOIN latest_frame f USING(version) WHERE c.id=1""",
                 (raw,),
             ).fetchone()
-        require(row, "Camera loading", 404)
+        require(row and row["image"], "Camera loading", 404)
         return row["image"]
 
     def detect(self):

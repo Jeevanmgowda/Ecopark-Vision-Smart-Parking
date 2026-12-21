@@ -160,3 +160,25 @@ def test_rate_limit_keys_on_visitor_behind_proxy(monkeypatch):
         local.limit(request("203.0.113.5"), "account")
     local.limit(request("198.51.100.7"), "account")  # another visitor is unaffected
     local.attempts.clear()
+
+
+def test_method_change_keeps_replay_position(pg):
+    a = replica(pg / "a")
+    c = admin_client(a, pg)
+    try:
+        video = "camera_demo_ufpr05_cloudy_2013-03-14.mp4"
+        assert c.post("/local/source", json={"action": "video", "value": video}).is_success
+        for _ in range(8):
+            c.get("/local/frame")
+            time.sleep(0.35)
+        replay = "/local/state?lot=replay"
+        before = c.get(replay).json()["feed"]["clock"]
+        assert c.post(
+            "/local/action", json={"action": "method", "lot": "replay", "value": "cnn"}
+        ).is_success
+        time.sleep(0.35)
+        c.get("/local/frame")
+        after = c.get(replay).json()["feed"]
+        assert after["method"] == "cnn" and after["clock"] >= before, (before, after["clock"])
+    finally:
+        c.__exit__(None, None, None)
