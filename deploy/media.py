@@ -1,4 +1,5 @@
 """Build-time materialization of pinned public replay data. No host state is copied."""
+
 import hashlib
 from pathlib import Path
 import sys
@@ -7,8 +8,12 @@ from urllib.request import urlopen
 
 
 def photos():
-    wanted = dict(line.split() for line in Path("pklot.sha256").read_text().splitlines())
-    with urlopen("https://www.inf.ufpr.br/vri/databases/PKLot.tar.gz", timeout=120) as response:
+    wanted = dict(
+        line.split() for line in Path("pklot.sha256").read_text().splitlines()
+    )
+    with urlopen(
+        "https://www.inf.ufpr.br/vri/databases/PKLot.tar.gz", timeout=120
+    ) as response:
         with tarfile.open(fileobj=response, mode="r|gz", bufsize=1024 * 256) as tar:
             for entry in tar:
                 name = entry.name.removeprefix("./")

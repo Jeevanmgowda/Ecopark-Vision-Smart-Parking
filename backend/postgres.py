@@ -33,24 +33,50 @@ class Postgres:
         self.conn = None
         self.connect()
 
-    def connect(self):
+    @staticmethod
+    def open_connection(url, local):
         try:
-            conn = psycopg.connect(
-                self.url,
+            return psycopg.connect(
+                url,
                 autocommit=True,
                 row_factory=dict_row,
-                connect_timeout=8,
+                connect_timeout=15,
                 application_name="EcoPark",
                 **(
                     {}
-                    if self.local
-                    else {"sslmode": "verify-full", "sslrootcert": "system"}
+                    if local
+                    else {
+                        "sslmode": "verify-full",
+                        "sslrootcert": os.environ.get("ECOPARK_CA_BUNDLE", "system"),
+                    }
                 ),
             )
-        except (ValueError, psycopg.Error):
-            raise RuntimeError(
-                "PostgreSQL connection failed. Check the direct URL, TLS and network."
-            ) from None
+        except (ValueError, psycopg.Error) as exc:
+            # Avoid printing libpq messages containing connection identifiers or URLs.
+            categories = (
+                "certificate",
+                "channel binding",
+                "password authentication",
+                "timeout",
+                "timed out",
+                "connection refused",
+                "could not translate",
+                "name resolution",
+                "invalid connection option",
+                "network is unreachable",
+                "endpoint",
+                "SSL",
+                "does not exist",
+                "connection closed",
+            )
+            reason = next(
+                (word for word in categories if word.lower() in str(exc).lower()),
+                type(exc).__name__,
+            )
+            raise RuntimeError(f"PostgreSQL connection failed ({reason}).") from None
+
+    def connect(self):
+        conn = self.open_connection(self.url, self.local)
         try:
             # One simulator and one settings cache may own this site at a time.
             if not conn.execute(

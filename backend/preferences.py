@@ -1,6 +1,7 @@
 """Local settings and offline account recovery. Never email or log recovery codes."""
 
 import hashlib
+import re
 import secrets
 import time
 
@@ -37,6 +38,8 @@ class SecurityForm(BaseModel):
 def initialize(store):
     store.db.executescript("""
     CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS invitations(
+      email TEXT PRIMARY KEY, digest TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS recovery(
       email TEXT PRIMARY KEY, digest TEXT NOT NULL, expires INTEGER NOT NULL);
     """)
@@ -66,6 +69,38 @@ def verify(store, email, password):
         "Current password is incorrect.",
         403,
     )
+
+
+def admin_code(store, owner, action, email):
+    code = secrets.token_urlsafe(24)
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    if action == "invite":
+        require(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email), "Invalid email.", 400)
+        require(
+            not store.rows("SELECT 1 FROM accounts WHERE email=?", email),
+            "Account already exists.",
+        )
+        store.db.execute("DELETE FROM invitations WHERE expires<=?", (time.time(),))
+        store.db.execute(
+            "INSERT INTO invitations VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET digest=excluded.digest,expires=excluded.expires",
+            (email, digest, int(time.time()) + 1800),
+        )
+    else:
+        store.db.execute(
+            "INSERT INTO recovery VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET digest=excluded.digest,expires=excluded.expires",
+            (owner, digest, 2147483647),
+        )
+    return code
+
+
+def join_admin(store, email, code, password, name):
+    require(len(password) >= 10, "Use at least 10 characters.", 400)
+    used = store.db.execute(
+        "DELETE FROM invitations WHERE email=? AND digest=? AND expires>?",
+        (email, hashlib.sha256(code.strip().encode()).hexdigest(), time.time()),
+    )
+    require(used.rowcount == 1, "Invalid or expired invitation.", 400)
+    store.account(email, password, name, "admin")
 
 
 def one_time_code(store, email):

@@ -91,7 +91,7 @@ export function Password({
         {mode === "reset" ? (
           <>
             <p>
-              {import.meta.env.VITE_ECOPARK_HOSTED === "1"
+              {location.protocol === "https:"
                 ? "Administrators use their saved recovery key. Drivers and attendants can request a 10-minute code from an administrator."
                 : "Ask your administrator for a one-time code. It expires in 10 minutes."}
             </p>
@@ -178,7 +178,7 @@ export function Password({
           Sign out other devices
         </button>
       )}
-      {mode === "reset" && import.meta.env.VITE_ECOPARK_HOSTED !== "1" && (
+      {mode === "reset" && location.protocol !== "https:" && (
         <small>
           Forgot the administrator password? On the host laptop, run
           Reset-Admin.cmd for offline mode or Reset-Postgres-Admin.cmd for
@@ -449,11 +449,11 @@ export function Settings({
         <section className="panel stack">
           <h2>Administrator security</h2>
           <Password mode="change" />
-          {import.meta.env.VITE_ECOPARK_HOSTED === "1" && <AdminCodes />}
+          <AdminCodes />
         </section>
       ) : page === "Team" ? (
         <section className="panel stack">
-          {import.meta.env.VITE_ECOPARK_HOSTED === "1" && <AdminCodes invite />}
+          <AdminCodes invite />
           <h2>Team access and password recovery</h2>
           <p>
             Promote registered drivers to attendants. Verify the account holder

@@ -15,7 +15,7 @@ RUN python media.py models
 
 FROM python:3.13-slim-bookworm
 WORKDIR /app
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+ENV ECOPARK_RUNTIME_DIR=/tmp/eco ECOPARK_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 COPY requirements.txt ./
 COPY backend/requirements.txt backend/requirements.txt
 RUN sed -i 's/^opencv-python>/opencv-python-headless>/' requirements.txt && pip install --no-cache-dir --no-compile -r requirements.txt -r backend/requirements.txt
@@ -29,6 +29,6 @@ COPY config/layouts/ config/layouts/
 COPY --from=media /app/models models/
 COPY --from=media /app/uploads uploads/
 COPY --from=media /app/data data/
-RUN node --version && python -c "import backend.local"
+RUN test -s "$ECOPARK_CA_BUNDLE" && node --version && python -c "import backend.local"
 EXPOSE 80
 CMD ["python","-m","backend.container"]

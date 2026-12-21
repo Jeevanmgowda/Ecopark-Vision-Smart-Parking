@@ -313,7 +313,7 @@ function Account({
   const [signup, set] = useState(false);
   const [security, secure] = useState(false);
   const p = s.profile;
-  const invite = hosted && route === "/admin";
+  const invite = route === "/admin";
   return (
     <section className="panel stack">
       <div className="between">
@@ -447,15 +447,18 @@ function Account({
                   : "Create a driver account"}
             </button>
           )}
-          {route === "/admin" && !p && !hosted && (
-            <small>
-              For the first login, use admin and the initial password in
-              {s.postgres
-                ? "data/postgres-admin.txt"
-                : "data/local-admin.txt"}{" "}
-              on the host laptop.
-            </small>
-          )}
+          {route === "/admin" &&
+            !p &&
+            !hosted &&
+            location.protocol === "http:" && (
+              <small>
+                For the first login, use admin and the initial password in
+                {s.postgres
+                  ? "data/postgres-admin.txt"
+                  : "data/local-admin.txt"}{" "}
+                on the host laptop.
+              </small>
+            )}
           {p && <Appearance />}
           {!signup && (
             <button className="plain" onClick={() => secure(true)}>
@@ -1558,12 +1561,10 @@ function Home({ s }: { s: Snapshot }) {
       </section>
       <div className="between">
         <h2>Choose your dashboard</h2>
-        {hosted && (
-          <a className="button" href="/?library=1">
-            <Camera size={18} />
-            Recordings & datasets
-          </a>
-        )}
+        <a className="button" href="/?library=1">
+          <Camera size={18} />
+          Recordings & datasets
+        </a>
         <LotPicker />
       </div>
       <div className="portals">
@@ -1802,7 +1803,7 @@ function Dashboards() {
       const data = await api(
         "state?lot=" + lot + "&display=" + display,
         undefined,
-        AbortSignal.timeout(hosted ? 15000 : 3500),
+        AbortSignal.timeout(location.protocol === "https:" ? 15000 : 3500),
       );
       if (id === seq.current) show(data);
     } catch {

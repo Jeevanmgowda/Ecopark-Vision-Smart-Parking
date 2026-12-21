@@ -35,7 +35,7 @@ from .postgres import configured_url
 from .security import browser_headers, camera_url, session_key, video_signature
 
 ROOT = Path(path())
-DATA = ROOT / "data"
+DATA = Path(os.environ.get("ECOPARK_RUNTIME_DIR", ROOT / "data"))
 MODELS = ROOT / "models/camera_real"
 VIDEOS = ROOT / "uploads"
 DIST = ROOT / "frontend/dist"
@@ -73,6 +73,8 @@ class Lot:
 
             with self.store.transaction():
                 import_accounts(self.store)
+            self.config = prefs.initialize(self.store)
+            self.cookie = "__Host-ecopark"
         elif not self.rows("SELECT 1 FROM accounts WHERE role='admin'"):
             password = secrets.token_urlsafe(12)
             with self.store.transaction():
@@ -527,6 +529,7 @@ class Action(BaseModel):
     model_config = {"extra": "forbid"}
     action: str = Field(max_length=40)
     lot: str = "demo"
+    code: str = Field("", max_length=128)
     value: str = Field("", max_length=512)
     name: str = Field("", max_length=64)
     email: str = Field("", max_length=120)
@@ -543,9 +546,13 @@ def action(body: Action, request: Request, response: Response):
         a, v, lot = body.action, body.value, body.lot
         require(lot in ("demo", "live", "replay"), "Invalid lot", 400)
         email = body.email.lower().strip()
-        if a in ("login", "register"):
+        if a in ("login", "register", "joinAdmin"):
             limit(request, "account")
-            if a == "register":
+            if a == "joinAdmin":
+                prefs.join_admin(
+                    site.store, email, body.code, body.password, body.name.strip()
+                )
+            elif a == "register":
                 site.store.account(email, body.password, body.name.strip())
             else:
                 user = site.rows("SELECT * FROM accounts WHERE email=?", email)
@@ -576,7 +583,9 @@ def action(body: Action, request: Request, response: Response):
                 "DELETE FROM tokens WHERE token=?",
                 (session_key(request.cookies.get(site.cookie, "")),),
             )
-            response.delete_cookie(site.cookie)
+            response.delete_cookie(
+                site.cookie, secure=site.cookie.startswith("__Host-")
+            )
         elif a == "profile":
             gate(request, ("driver", "staff", "admin"))
             site.db.execute(
@@ -668,6 +677,9 @@ def security(request: Request, response: Response, body: prefs.SecurityForm):
             )
             return {"message": "Signed out other devices."}
         prefs.verify(site.store, owner, body.current)
+        if body.action in ("invite", "backup"):
+            require(role == "admin", "Administrator required.", 403)
+            return {"code": prefs.admin_code(site.store, owner, body.action, email)}
         if body.action == "issue":
             require(role == "admin", "Only the administrator can issue codes.", 403)
             return {"code": prefs.one_time_code(site.store, email)}
@@ -742,6 +754,7 @@ def backup(request: Request):
                 copy.execute("PRAGMA secure_delete=ON")
                 copy.execute("DELETE FROM tokens")
                 copy.execute("DELETE FROM recovery")
+                copy.execute("DELETE FROM invitations")
             require(
                 copy.execute("PRAGMA quick_check").fetchone()[0] == "ok",
                 "Backup check failed.",
