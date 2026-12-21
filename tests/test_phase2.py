@@ -58,12 +58,18 @@ def test_mobilenetv3_small_exports_to_cv2_dnn(tmp_path):
 
 
 def test_temporal_smoother_reduces_flicker():
-    sm = TemporalSmoother(alpha=0.4, low_thresh=0.35, high_thresh=0.65)
+    sm = TemporalSmoother(low_thresh=0.35, high_thresh=0.65, frames=3)
     assert sm.update([0.1, 0.9]) == [0, 1]
     # Single-frame noisy spike should not flip state
     assert sm.update([0.55, 0.45]) == [0, 1]
     assert sm.update([0.15, 0.85]) == [0, 1]
     assert sm.flicker_rate["raw"] > sm.flicker_rate["smoothed"]
+    # A confident change shows at once.
+    assert sm.update([0.9, 0.1]) == [1, 0]
+    # An unsure reading held on the other side of the cutoff shows after 3 frames, never sticks.
+    assert sm.update([0.4, 0.1]) == [1, 0]
+    assert sm.update([0.4, 0.1]) == [1, 0]
+    assert sm.update([0.4, 0.1]) == [0, 0]
 
 
 def test_activate_model_run_downloads_and_reloads(tmp_path, monkeypatch):

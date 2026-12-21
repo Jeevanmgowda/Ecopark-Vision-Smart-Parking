@@ -89,22 +89,26 @@ class Debouncer:
 
 
 class TemporalSmoother:
-    """Per-bay exponential moving average + hysteresis to eliminate single-frame flicker."""
+    """Per-bay flicker filter. A confident reading (at or past low/high_thresh) shows at once; an
+    unsure one must stay on the same side of 0.5 for `frames` frames in a row before it shows.
 
-    def __init__(self, alpha=0.45, low_thresh=0.35, high_thresh=0.65):
-        self.alpha = alpha
+    It replaced an exponential average with hysteresis, which held a bay that scored just under the
+    cutoff as occupied indefinitely and delayed every change, including confident ones."""
+
+    def __init__(self, low_thresh=0.35, high_thresh=0.65, frames=3):
         self.low_thresh = low_thresh
         self.high_thresh = high_thresh
-        self.ema = None
+        self.frames = frames
         self.state = None
+        self.count = None
         self.prev_raw = None
         self.raw_flips = 0
         self.smooth_flips = 0
         self.updates = 0
 
     def reset(self, size):
-        self.ema = None
         self.state = None
+        self.count = None
         self.prev_raw = None
         self.raw_flips = 0
         self.smooth_flips = 0
@@ -114,8 +118,8 @@ class TemporalSmoother:
         probs = [float(p) for p in probs]
         raw = [int(p > 0.5) for p in probs]
         if self.state is None or len(self.state) != len(probs):
-            self.ema = list(probs)
             self.state = list(raw)
+            self.count = [0] * len(probs)
             self.prev_raw = list(raw)
             return list(self.state)
 
@@ -124,15 +128,13 @@ class TemporalSmoother:
             if raw[i] != self.prev_raw[i]:
                 self.raw_flips += 1
             self.prev_raw[i] = raw[i]
-
-            e = self.alpha * p + (1.0 - self.alpha) * self.ema[i]
-            self.ema[i] = e
-            prev = self.state[i]
-            if prev == 0 and e >= self.high_thresh:
-                self.state[i] = 1
-                self.smooth_flips += 1
-            elif prev == 1 and e <= self.low_thresh:
-                self.state[i] = 0
+            if raw[i] == self.state[i]:
+                self.count[i] = 0
+                continue
+            self.count[i] += 1
+            if p >= self.high_thresh or p <= self.low_thresh or self.count[i] >= self.frames:
+                self.state[i] = raw[i]
+                self.count[i] = 0
                 self.smooth_flips += 1
         return list(self.state)
 
