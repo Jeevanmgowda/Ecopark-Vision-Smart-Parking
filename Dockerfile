@@ -10,7 +10,7 @@ WORKDIR /app
 COPY deploy/media.py deploy/pklot.sha256 ./
 RUN python media.py photos
 COPY uploads/ uploads/
-COPY models/camera_real/ models/camera_real/
+COPY models/ models/
 RUN python media.py models
 
 FROM python:3.13-slim-bookworm
@@ -29,6 +29,6 @@ COPY config/layouts/ config/layouts/
 COPY --from=media /app/models models/
 COPY --from=media /app/uploads uploads/
 COPY --from=media /app/data data/
-RUN test -s "$ECOPARK_CA_BUNDLE" && node --version && python -c "import backend.local"
+RUN test -s "$ECOPARK_CA_BUNDLE" && node --version && python -c "import backend.local; from ecopark.ai_model import OccupancyForecaster, SlotClassifiers; assert OccupancyForecaster().models and set(SlotClassifiers('models/camera_real').available) == {'hog_svm', 'cnn'}"
 EXPOSE 80
 CMD ["python","-m","backend.container"]

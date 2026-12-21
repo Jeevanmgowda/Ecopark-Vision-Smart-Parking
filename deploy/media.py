@@ -32,7 +32,7 @@ def photos():
 
 def models():
     base = "https://media.githubusercontent.com/media/Jeevanmgowda/Ecopark-Vision-Smart-Parking/a40bec3650974012d8eee0ff27f855f443eaa31c/"
-    for folder in ("models/camera_real", "uploads"):
+    for folder in ("models", "models/camera_real", "uploads"):
         for p in Path(folder).iterdir():
             if p.suffix not in {".joblib", ".onnx", ".mp4"} or p.stat().st_size > 256:
                 continue

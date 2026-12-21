@@ -126,7 +126,8 @@ class Engine:
     def _init_models(self):
         from .training import ensure_models
         try:
-            ensure_models(log=lambda m: self._set_status("initializing", m))
+            if not self.cfg.get("model_directory"):
+                ensure_models(log=lambda m: self._set_status("initializing", m))
         except Exception as e:
             traceback.print_exc()
             self._set_status("initializing", f"Model training failed: {e}")
