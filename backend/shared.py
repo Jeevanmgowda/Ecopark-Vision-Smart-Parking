@@ -2,6 +2,7 @@
 
 import json
 import secrets
+import threading
 import time
 import zlib
 from contextlib import contextmanager
@@ -33,8 +34,9 @@ def decode(blob):
 
 
 class Shared:
-    def __init__(self, site, open_engine, camera_lock):
+    def __init__(self, site, open_engine, camera_lock, request_lock):
         self.site, self.db, self.open_engine = site, site.db, open_engine
+        self.request_lock, self.viewed, self.pump = request_lock, 0, None
         # Inference gets its own connection so it never waits on, or blocks, bookings.
         from .postgres import Postgres
 
@@ -66,7 +68,7 @@ class Shared:
 
     def restore(self):
         row = self.db.execute("""
-            SELECT t.stamp,t.checkpoint,p.value,c.lot,c.version,f.observation
+            SELECT t.stamp,t.checkpoint,p.value,c.lot,c.version,f.observation,f.stamp AS shot
             FROM traffic t CROSS JOIN camera_control c
             LEFT JOIN preferences p ON p.id=1
             LEFT JOIN latest_frame f ON c.version=f.version AND f.id=1
@@ -84,6 +86,8 @@ class Shared:
             else None
         )
         self.connected = bool(row["version"])
+        # An edit keeps the last frame visible but marks it superseded with stamp 0.
+        self.superseded = row["shot"] == 0
         if row["checkpoint"]:
             state = decode(row["checkpoint"])
             s.sim, s.code, s.until, s.samples = state
@@ -151,14 +155,35 @@ class Shared:
             layout=COALESCE(?,layout) WHERE id=1""",
             (version, method, json.dumps(layout) if layout is not None else None),
         )
-        # Keep the replay position; the annotated frame and smoothing belong to the old settings.
+        # Keep showing the last frame and replay position under the new version, due at once.
+        # Smoothing and per-method counters belong to the old settings, so only the index stays.
         row = self.db.execute("SELECT cursor_data FROM latest_frame WHERE id=1").fetchone()
-        self.db.execute("DELETE FROM latest_frame")
-        if row and row["cursor_data"]:
+        if row:
+            cursor = row["cursor_data"] and encode({"index": decode(row["cursor_data"])["index"]})
             self.db.execute(
-                "INSERT INTO latest_frame(id,version,stamp,cursor_data) VALUES(1,?,0,?)",
-                (version, encode({"index": decode(row["cursor_data"])["index"]})),
+                "UPDATE latest_frame SET version=?,stamp=0,cursor_data=? WHERE id=1",
+                (version, cursor),
             )
+
+
+    def watch(self, lot=None):
+        """Keep inferring in the background while anyone views the camera, like the desktop engine."""
+        self.viewed = time.time()
+        if self.pump and self.pump.is_alive():
+            return
+        self.capture(lot)  # the first viewer after idle gets a current frame
+        self.pump = threading.Thread(target=self._pump, daemon=True)
+        self.pump.start()
+
+    def _pump(self):
+        # Stops 5 s after the last view; other instances skip frames this one holds the lock for.
+        while self.site.running and time.time() - self.viewed < 5:
+            try:
+                self.capture()
+                time.sleep(0.1)
+            except Exception as exc:  # keep serving the last frame; retry shortly
+                print("Camera capture failed:", type(exc).__name__, flush=True)
+                time.sleep(1)
 
     def capture(self, lot=None):
         # A busy local inference already produces the next frame: skip, do not queue.
@@ -259,9 +284,10 @@ class Shared:
             )
 
     def frame(self, raw):
-        self.capture()
-        with self.camera_lock:  # the camera connection is never shared between threads
-            row = self.cam.execute(
+        self.watch()
+        # Read on the request connection so a running inference never delays the image.
+        with self.request_lock:
+            row = self.db.execute(
                 """SELECT CASE WHEN ? THEN f.raw ELSE f.jpeg END AS image
                 FROM camera_control c JOIN latest_frame f USING(version) WHERE c.id=1""",
                 (raw,),

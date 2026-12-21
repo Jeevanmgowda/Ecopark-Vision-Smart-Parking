@@ -88,6 +88,10 @@ def test_inference_does_not_block_bookings(pg, monkeypatch):
             stop.set()
         assert slowest < 1.0, slowest
         assert codes and max(codes) < 500, sorted(set(codes))
+        # Viewers get the latest finished frame without waiting for the next inference.
+        start = time.perf_counter()
+        assert c.get("/local/frame").content.startswith(b"\xff\xd8")
+        assert time.perf_counter() - start < 1.0
         assert c.get("/local/frame").content.startswith(b"\xff\xd8")
     finally:
         c.__exit__(None, None, None)

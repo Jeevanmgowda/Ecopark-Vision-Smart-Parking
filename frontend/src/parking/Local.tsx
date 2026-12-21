@@ -1009,10 +1009,23 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
       wait(false);
     }
   }
-  useEffect(() => {
-    const t = setInterval(() => { if (!document.hidden) update((n) => n + 1); }, 350);
-    return () => clearInterval(t);
-  }, []);
+  // Request the next frame only after this one arrives: a timer would abort
+  // slow loads over the internet and the picture would stop updating.
+  const asked = useRef(0);
+  const timer = useRef(0);
+  function next(delay: number) {
+    clearTimeout(timer.current);
+    const wait = Math.max(0, delay - (performance.now() - asked.current));
+    timer.current = window.setTimeout(function ask() {
+      if (document.hidden) {
+        timer.current = window.setTimeout(ask, 1000);
+        return;
+      }
+      asked.current = performance.now();
+      update((n) => n + 1);
+    }, wait);
+  }
+  useEffect(() => () => clearTimeout(timer.current), []);
   const [w, h] = feed?.frame_size || [960, 540];
   return (
     <>
@@ -1236,6 +1249,8 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
               <img
                 src={"/local/frame?t=" + rev}
                 alt="Parking camera with occupancy predictions"
+                onLoad={() => next(350)}
+                onError={() => next(1500)}
               />
               <button className="soft" onClick={() => edit(s.layout)}>
                 Edit camera layout

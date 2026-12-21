@@ -107,7 +107,7 @@ class Lot:
         self.samples = {}
         self.spawn()
         self.running = True
-        self.shared = Shared(self, open_engine, camera_lock) if self.pg else None
+        self.shared = Shared(self, open_engine, camera_lock, lock) if self.pg else None
         self.thread = None
         if self.shared:
             return
@@ -581,12 +581,24 @@ async def protect(request, call_next):
 @app.get("/local/state")
 def state(request: Request, lot: str = "demo", display: bool = False):
     require(lot in ("demo", "live", "replay"), "Unknown lot", 404)
-    if site.shared and lot != "demo":
-        site.shared.capture(lot)
-    with lock:
-        with site.transaction():
+    camera = site.shared and lot != "demo"
+    if camera:
+        site.shared.watch(lot)
+
+    def read():
+        with lock, site.transaction():
             user = ("", "guest") if display else identity(request)
             data = site.snapshot(lot, *user, time.time(), readonly=True)
+            waiting = not data["fresh"] or site.shared.superseded if camera else False
+            return data, camera and site.shared.connected and site.camera == lot and waiting
+
+    data, stale = read()
+    if stale:
+        # A camera runs but has no current frame (just started or just edited): wait for one.
+        with camera_lock:
+            site.shared._capture(lot)
+        data, _ = read()
+    with lock:
         if display:
             data = {
                 k: data[k]

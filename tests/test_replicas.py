@@ -88,7 +88,10 @@ def test_replicas(pg):
                 "/local/source", json={"action": "dataset", "value": "UFPR04"}
             ).is_success
             first = cb.get(replay).json()["feed"]["clock"]
-            time.sleep(0.6)
+            # The background camera advances the shared replay for both instances.
+            deadline = time.time() + 5
+            while ca.get(replay).json()["feed"]["clock"] == first and time.time() < deadline:
+                time.sleep(0.2)
             assert ca.get(replay).json()["feed"]["clock"] != first
             assert cb.get("/local/frame").content.startswith(b"\xff\xd8")
         assert post(cb, "logout").is_success
