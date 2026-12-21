@@ -24,7 +24,10 @@ from ecopark.layout import warp_patch
 
 OUT = Path("models/camera_real")
 # Days the bundled recordings were made from: never used for fitting.
-RECORDINGS = {"UFPR05": {"2013-02-23", "2013-03-14", "2013-03-15", "2013-04-09"}}
+RECORDINGS = {
+    "UFPR05": {"2013-02-23", "2013-03-14", "2013-03-15", "2013-04-09"},
+    "UFPR04": {"2012-12-24", "2013-01-16", "2013-01-19"},
+}
 GRID = np.arange(-6, 6.01, 0.25)
 MISS_COST = 2.0
 
@@ -36,13 +39,15 @@ def logit(p):
 
 def patches(lot):
     root = next(Path(data_root()).glob(f"PKLot/**/PKLot/{lot}"))
-    X, y, day, weather, bay, polys = [], [], [], [], [], None
+    X, y, day, weather, bay, views = [], [], [], [], [], {}
     for xml in sorted(glob.glob(str(root / "*" / "*" / "*.xml"))):
         img = cv2.imread(xml[:-4] + ".jpg")
         if img is None:
             continue
         ps, truth, ids = parse_pklot_xml(xml)
-        polys = polys or [[[float(v) for v in pt] for pt in p] for p in ps]
+        # The camera may have been moved between days: keep one outline set per view.
+        view = tuple(np.round(np.mean(ps[0], axis=0) / 10).astype(int))
+        views.setdefault(view, [[[float(v) for v in pt] for pt in p] for p in ps])
         parts = os.path.normpath(xml).split(os.sep)
         for p, t, i in zip(ps, truth, ids):
             if t is not None:
@@ -51,7 +56,7 @@ def patches(lot):
                 day.append(parts[-2])
                 weather.append(parts[-3].lower())
                 bay.append(int(i) - 1)
-    return np.array(X), np.array(y), np.array(day), np.array(weather), np.array(bay), polys
+    return np.array(X), np.array(y), np.array(day), np.array(weather), np.array(bay), list(views.values())
 
 
 def scores(y, pred):
@@ -67,7 +72,8 @@ def scores(y, pred):
 def main(lot="UFPR05"):
     metrics = json.loads((OUT / "metrics.json").read_text())
     w, cutoff = metrics["ensemble_weights"], metrics["ensemble_threshold"]
-    X, y, day, weather, bay, polys = patches(lot)
+    X, y, day, weather, bay, views = patches(lot)
+    polys = views[0]
     clf = SlotClassifiers(str(OUT))
     batch = range(0, len(X), 512)
     cnn = np.concatenate([clf.predict_cnn(list(X[k : k + 512])) for k in batch])
@@ -99,6 +105,7 @@ def main(lot="UFPR05"):
     report = {
         "camera": lot,
         "polys": polys,
+        "views": views,
         "offsets": offsets,
         "miss_cost": MISS_COST,
         "fit_days": sorted(fit),

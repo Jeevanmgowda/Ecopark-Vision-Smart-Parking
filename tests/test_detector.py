@@ -98,13 +98,31 @@ def test_camera_calibration_applies_only_to_its_own_view():
     e.slots = [{"poly": sq(0)}] + [{"poly": sq(x)} for x in (300, 320, 340)]
     assert not e._offsets().any()  # one bay overlapping by chance is another camera
     shipped = json.load(open("models/camera_real/calibration.json"))["cameras"]
-    assert {c["camera"] for c in shipped} == {"UFPR05"}
-    assert all(len(c["polys"]) == len(c["offsets"]) for c in shipped)
-    assert not set(shipped[0]["fit_days"]) & set(shipped[0]["test_days"])
-    assert np.isfinite(shipped[0]["offsets"]).all()
+    assert {c["camera"] for c in shipped} == {"UFPR04", "UFPR05"}
+    for c in shipped:
+        assert len(c["polys"]) == len(c["offsets"]) and np.isfinite(c["offsets"]).all()
+        assert not set(c["fit_days"]) & set(c["test_days"])
+        assert set(c["recording_days"]) <= set(c["test_days"])
     for c in shipped:
         if c.get("cnn"):  # shipped as a plain git file, not an LFS pointer
             onnx = open("models/camera_real/" + c["cnn"], "rb").read()
             assert len(onnx) > 10000 and not onnx.startswith(b"version https://git-lfs")
             assert 0 < c["cnn_cutoff"] < 1
             assert not set(c["cnn_train_days"] + c["cnn_select_days"]) & set(c["test_days"])
+
+
+def test_diagonal_bays_crop_the_whole_bay():
+    import numpy as np
+
+    from ecopark.layout import order_quad, warp_patch
+
+    # A UFPR04 bay turned about 45 degrees: the old corner rule picked one corner twice.
+    poly = [[806, 399], [879, 466], [823, 499], [747, 425]]
+    q = order_quad(poly)
+    assert len({tuple(p) for p in q.tolist()}) == 4
+    assert q[0].tolist() == [747, 425]  # top-left: smallest x + y
+    img = np.zeros((600, 1000, 3), np.uint8)
+    img[::8] = 255  # stripes, so a collapsed crop would come out flat
+    assert warp_patch(img, poly, size=64, margin=0.12).std() > 50
+    # Upright rectangles keep their previous order.
+    assert order_quad([[10, 10], [50, 10], [50, 90], [10, 90]]).tolist() == [[10, 10], [50, 10], [50, 90], [10, 90]]

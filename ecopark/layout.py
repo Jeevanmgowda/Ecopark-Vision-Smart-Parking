@@ -55,11 +55,13 @@ def order_quad(poly):
     if len(p) != 4:
         rect = cv2.minAreaRect(p)
         p = cv2.boxPoints(rect)
-    s = p.sum(axis=1)
-    d = np.diff(p, axis=1).ravel()
-    tl, br = p[np.argmin(s)], p[np.argmax(s)]
-    tr, bl = p[np.argmin(d)], p[np.argmax(d)]
-    return np.array([tl, tr, br, bl], dtype=np.float32)
+    # Walk the corners clockwise (image y points down) from the top-left one. Picking each
+    # corner by coordinate sum/difference collapsed bays turned about 45 degrees.
+    c = p.mean(axis=0)
+    first = int(np.argmin(p.sum(axis=1)))  # ties keep the earliest point, as before
+    order = np.argsort(np.arctan2(p[:, 1] - c[1], p[:, 0] - c[0]), kind="stable")
+    order = np.roll(order, -int(np.flatnonzero(order == first)[0]))
+    return p[order].astype(np.float32)
 
 
 def warp_patch(img, poly, size=64, margin=0.0):

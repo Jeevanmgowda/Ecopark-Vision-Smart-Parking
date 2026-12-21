@@ -327,17 +327,20 @@ class Engine:
         if key != getattr(self, "_offsets_key", None):
             out = np.zeros(len(self.slots))
             self._camera = None
-            for cam in getattr(self.clf, "calibration", []):
+            # A camera moved between days has several views; the first matching view wins.
+            views = [(c, v) for c in getattr(self.clf, "calibration", []) for v in c.get("views") or [c["polys"]]]
+            for cam, polys in views:
                 hits = {}
                 for i, s in enumerate(self.slots):
-                    best = max(range(len(cam["polys"])), key=lambda j: poly_iou(s["poly"], cam["polys"][j]))
-                    if poly_iou(s["poly"], cam["polys"][best]) >= 0.5:
+                    best = max(range(len(polys)), key=lambda j: poly_iou(s["poly"], polys[j]))
+                    if poly_iou(s["poly"], polys[best]) >= 0.5:
                         hits[i] = cam["offsets"][best]
                 # Only the same camera view: a few bays overlapping by chance must not count.
                 if len(hits) >= max(3, len(self.slots) / 2):
                     self._camera = cam, sorted(hits)
                     for i, o in hits.items():
                         out[i] = o
+                    break
             self._offsets_cache, self._offsets_key = out, key
         return self._offsets_cache
 
