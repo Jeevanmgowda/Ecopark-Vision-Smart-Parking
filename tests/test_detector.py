@@ -78,3 +78,26 @@ def test_debouncer_needs_consecutive_frames():
     assert d.update([1, 0]) == [0, 0]
     assert d.update([1, 0]) == [0, 0]
     assert d.update([1, 0]) == [1, 0]
+
+
+def test_camera_calibration_applies_only_to_its_own_view():
+    import json
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from ecopark.engine import Engine
+
+    sq = lambda x: [[x, 0], [x + 10, 0], [x + 10, 10], [x, 10]]
+    cam = {"polys": [sq(0), sq(20), sq(40), sq(60)], "offsets": [-2.0, -1.0, 0.0, 1.5]}
+    e = Engine.__new__(Engine)
+    e.clf = SimpleNamespace(calibration=[cam])
+    e.slots = [{"poly": sq(x)} for x in (0, 20, 40, 60, 200)]
+    assert e._offsets().tolist() == [-2.0, -1.0, 0.0, 1.5, 0.0]
+    e.slots = [{"poly": sq(0)}] + [{"poly": sq(x)} for x in (300, 320, 340)]
+    assert not e._offsets().any()  # one bay overlapping by chance is another camera
+    shipped = json.load(open("models/camera_real/calibration.json"))["cameras"]
+    assert {c["camera"] for c in shipped} == {"UFPR05"}
+    assert all(len(c["polys"]) == len(c["offsets"]) for c in shipped)
+    assert not set(shipped[0]["fit_days"]) & set(shipped[0]["test_days"])
+    assert np.isfinite(shipped[0]["offsets"]).all()

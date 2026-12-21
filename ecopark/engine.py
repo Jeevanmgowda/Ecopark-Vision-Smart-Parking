@@ -320,6 +320,24 @@ class Engine:
                 return ri
         return None
 
+    def _offsets(self):
+        """Logit corrections for bays that sit on a calibrated camera's bays, else 0."""
+        key = (id(self.slots), len(self.slots), id(self.clf))
+        if key != getattr(self, "_offsets_key", None):
+            out = np.zeros(len(self.slots))
+            for cam in getattr(self.clf, "calibration", []):
+                hits = {}
+                for i, s in enumerate(self.slots):
+                    best = max(range(len(cam["polys"])), key=lambda j: poly_iou(s["poly"], cam["polys"][j]))
+                    if poly_iou(s["poly"], cam["polys"][best]) >= 0.5:
+                        hits[i] = cam["offsets"][best]
+                # Only the same camera view: a few bays overlapping by chance must not count.
+                if len(hits) >= max(3, len(self.slots) / 2):
+                    for i, o in hits.items():
+                        out[i] = o
+            self._offsets_cache, self._offsets_key = out, key
+        return self._offsets_cache
+
     def _mapping(self, ref_polys):
         key = (id(self.slots), len(self.slots), None if ref_polys is None else len(ref_polys))
         if ref_polys is None:
@@ -389,6 +407,10 @@ class Engine:
                 den = sum(w[k] for k in probs)
                 if den:
                     probs["ensemble"] = num / den
+                    shift = self._offsets()
+                    if shift.any():  # shift in logit space; the decision cutoff stays the same
+                        q = np.clip(probs["ensemble"], 1e-4, 1 - 1e-4)
+                        probs["ensemble"] = 1 / (1 + np.exp(-(np.log(q / (1 - q)) + shift)))
             method = self.method if self.method in probs else "threshold"
             p_active = probs.get(method, np.zeros(0))
             cutoff = self.cfg.get("ensemble_threshold", 0.5)

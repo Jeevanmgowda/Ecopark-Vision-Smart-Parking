@@ -1,5 +1,6 @@
 """AI layer: learned slot classifiers, occupancy forecaster and smart guidance."""
 import math
+import json
 import os
 
 import joblib
@@ -30,6 +31,9 @@ class SlotClassifiers:
                 self.cnn = cv2.dnn.readNetFromONNX(op)
             except Exception as e:  # pragma: no cover
                 print("[ai] could not load CNN:", e)
+        cp = os.path.join(self.directory, "calibration.json")
+        # Per-bay corrections for known fixed cameras, fitted by tools/calibrate_camera.py.
+        self.calibration = json.load(open(cp, encoding="utf8"))["cameras"] if os.path.exists(cp) else []
 
     @property
     def available(self):
