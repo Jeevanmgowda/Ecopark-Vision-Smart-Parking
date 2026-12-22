@@ -106,7 +106,7 @@ export function BarChart({ data, fmt = String, color = 'var(--series-1)', height
   const [hover, setHover] = useState<{ i: number; cx: number; cy: number } | null>(null)
   if (!data.length) return <div ref={ref} className="chart" style={{ height }}><div className="empty">{empty}</div></div>
   const H = height, m = { l: 50, r: 10, t: 10, b: 26 }
-  const max = Math.max(...data.map(d => d.value), 1) * 1.1
+  const max = (Math.max(...data.map(d => d.value)) || 1) * 1.1
   const ticks = niceTicks(0, max, 4)
   const bw = (W - m.l - m.r) / data.length
   const Y = (v: number) => H - m.b - v / max * (H - m.t - m.b)
@@ -118,10 +118,10 @@ export function BarChart({ data, fmt = String, color = 'var(--series-1)', height
         <g className="axis">{ticks.map(t => <text key={t} x={m.l - 8} y={Y(t) + 4} textAnchor="end">{fmt(t)}</text>)}
           {data.map((d, i) => i % every === 0 && <text key={i} x={m.l + bw * (i + .5)} y={H - 6} textAnchor="middle">{d.label}</text>)}</g>
         {data.map((d, i) => {
-          const h = Math.max(0, H - m.b - Y(d.value)), w = Math.min(36, bw - 4), x = m.l + bw * i + (bw - w) / 2
+          const h = Math.max(0, H - m.b - Y(d.value)), w = Math.min(36, bw - 4), r = Math.min(4, h, w / 2), x = m.l + bw * i + (bw - w) / 2
           return <g key={i} onMouseMove={e => setHover({ i, cx: e.clientX, cy: e.clientY })}>
             <rect x={m.l + bw * i} y={m.t} width={bw} height={H - m.t - m.b} fill="transparent" />
-            <path d={`M${x},${H - m.b} v${-Math.max(0, h - 4)} q0,-4 4,-4 h${w - 8} q4,0 4,4 v${Math.max(0, h - 4)} z`} fill={color} opacity={hover && hover.i !== i ? .55 : 1} />
+            <path d={`M${x},${H - m.b} v${r - h} q0,${-r} ${r},${-r} h${w - 2 * r} q${r},0 ${r},${r} v${h - r} z`} fill={color} opacity={hover && hover.i !== i ? .55 : 1} />
           </g>
         })}
         <line className="baseline" x1={m.l} x2={W - m.r} y1={H - m.b} y2={H - m.b} />

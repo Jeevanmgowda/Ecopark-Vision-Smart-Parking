@@ -51,3 +51,18 @@ def test_sign_messages():
     assert sign_message(0, 20)["line1"] == "LOT FULL"
     m = sign_message(5, 20, "B4", "RIGHT")
     assert m["line1"] == "5 FREE / 20" and "B4" in m["line2"]
+
+
+def test_history_groups_arrivals_by_hour_and_occupancy(em):
+    rows = [
+        {"hour": 7, "before": 5, "capacity": 10, "arrivals": 2, "observed": 600},
+        {"hour": 7, "before": 9, "capacity": 10, "arrivals": 1, "observed": 60},
+        {"hour": 6, "before": 10, "capacity": 10, "arrivals": 0, "observed": 30},
+    ]
+    out = em.history(rows, metres=30)
+    assert [h["hour"] for h in out["hours"]] == [6, 7]
+    busy = out["hours"][1]
+    assert busy["arrivals"] == 3 and busy["observed"] == 660
+    assert busy["unguided"] == pytest.approx(2 * 90 + 450)
+    assert busy["guided"] == pytest.approx(3 * 10)
+    assert [b["arrivals"] for b in out["bands"]] == [0, 0, 2, 0, 1]

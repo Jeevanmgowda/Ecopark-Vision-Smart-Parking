@@ -210,3 +210,42 @@ def test_parked_pass_survives_restart_without_locking_camera(storage, monkeypatc
             json=dict(action="release", lot="replay", value=str(parked[0]["id"])),
         ).is_success
         assert source(c, *other) == 200
+
+
+@pytest.mark.parametrize("storage", ["sqlite", "postgres"])
+def test_emissions_history(storage, monkeypatch, tmp_path, request):
+    if storage == "postgres":
+        request.getfixturevalue("pg")
+    monkeypatch.setattr(local, "DATA", tmp_path)
+    with TestClient(local.app, client=("127.0.0.1", 51000), headers={"X-Eco": "1"}) as c:
+        url = "/local/emissions?lot=live"
+        assert c.get(url).status_code == 403
+        password = next(tmp_path.glob("*-admin.txt")).read_text()
+        c.post("/local/action", json=dict(action="login", email="admin", password=password))
+        assert c.get(url).json()["hours"] == []
+        start = (int(time.time()) // 3600 - 3) * 3600
+        readings = [
+            (0, 5, 10),
+            (10, 7, 10),  # two arrivals at 50%
+            (20, 6, 10),  # a departure
+            (3000, 9, 10),  # after a gap: unknown arrival times
+            (3010, 10, 10),  # one arrival at 90%
+            (3020, 15, 40),  # another camera
+            (-5 * 86400, 1, 10),
+            (-5 * 86400 + 10, 2, 10),  # outside the default day
+        ]
+        with local.lock, local.site.store.transaction():
+            for at, used, capacity in readings:
+                local.site.db.execute(
+                    "INSERT INTO samples VALUES('live',?,?,?,0)", (start + at, used, capacity)
+                )
+        data = c.get(url).json()
+        assert [h["hour"] for h in data["hours"]] == [start // 3600]
+        assert data["hours"][0]["arrivals"] == 3 and data["hours"][0]["observed"] == 30
+        assert data["hours"][0]["unguided"] == pytest.approx(2 * 90 + 450)
+        assert data["kgPerSecond"] > 0 and data["metres"] == 30
+        shifted = c.get(url + "&offset=330").json()["hours"]
+        assert [h["hour"] for h in shifted] == [start // 3600 + 5, start // 3600 + 6]
+        assert sum(h["arrivals"] for h in c.get(url + "&days=7").json()["hours"]) == 4
+        assert c.get(url + "&days=0").status_code == 422
+        assert c.get("/local/emissions?lot=demo").json()["metres"] != 30

@@ -1,0 +1,108 @@
+/* Pair checked for colour-blind separation and contrast on white. */
+.emissions {
+  --without: #d9622b;
+  --with: #008f72;
+}
+.emissions .tiles {
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+}
+.emissions .pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 18px;
+}
+.emissions .planner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 28px;
+}
+.emissions .slider span {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.emissions .slider input {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  accent-color: var(--teal);
+}
+.emissions th[scope="row"] {
+  overflow-wrap: normal;
+}
+.emissions summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.emissions .keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.emissions .keys span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.emissions .keys i {
+  width: 14px;
+  height: 3px;
+}
+.emissions .chart {
+  position: relative;
+  width: 100%;
+}
+.emissions .chart svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.emissions .grid line {
+  stroke: var(--line);
+}
+.emissions .axis text {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.emissions .baseline {
+  stroke: #aabbbb;
+}
+.emissions .crosshair {
+  stroke: var(--muted);
+  stroke-dasharray: 3 3;
+}
+.emissions .tooltip {
+  position: fixed;
+  z-index: 20;
+  pointer-events: none;
+  padding: 8px 10px;
+  font-size: 13px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 4px 14px #15373922;
+}
+.emissions .t-title {
+  color: var(--muted);
+}
+.emissions .t-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+}
+.emissions .t-row i {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+@media (max-width: 700px) {
+  .emissions .planner {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

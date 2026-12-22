@@ -61,6 +61,26 @@ class EmissionsModel:
         self.seconds_unguided += u
         return u, 0.0
 
+    def history(self, rows, metres):
+        """Search time per hour and per 20% occupancy band, from grouped occupancy readings.
+
+        rows: {hour, before, capacity, arrivals, observed}; `before` is the occupied count each
+        arrival found. metres is the average drive from the entrance to a bay.
+        """
+        guided = metres / self.e["guided_speed_mps"]
+        hours, bands = {}, [{"from": 20 * i, "arrivals": 0, "unguided": 0.0, "guided": 0.0} for i in range(5)]
+        for r in rows:
+            occ, n = r["before"] / r["capacity"], int(r["arrivals"])
+            hour = hours.setdefault(
+                int(r["hour"]), {"hour": int(r["hour"]), "observed": 0, "arrivals": 0, "unguided": 0.0, "guided": 0.0}
+            )
+            hour["observed"] += int(r["observed"])
+            for part in (hour, bands[min(4, int(occ * 5))]):
+                part["arrivals"] += n
+                part["unguided"] += n * self.unguided_seconds(occ)
+                part["guided"] += n * guided
+        return {"hours": [hours[h] for h in sorted(hours)], "bands": bands}
+
     def summary(self):
         lu, lg = self.litres(self.seconds_unguided), self.litres(self.seconds_guided)
         cu, cg = self.co2_kg(lu), self.co2_kg(lg)

@@ -20,11 +20,12 @@ from urllib.parse import urlsplit
 import cv2
 import joblib
 import psycopg
-from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, HTTPException, Query, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from ecopark import load_config, path
+from ecopark.emissions import EmissionsModel
 from ecopark.engine import Engine
 from ecopark.layout import centroid
 from ecopark.storage import Store
@@ -898,6 +899,46 @@ def export(request: Request, lot: str):
             media_type="text/csv",
             headers={"Content-Disposition": "attachment; filename=occupancy.csv"},
         )
+
+
+@app.get("/local/emissions")
+def emissions(
+    request: Request,
+    lot: str = "demo",
+    days: int = Query(1, ge=1, le=90),
+    offset: int = Query(0, ge=-840, le=840),
+):
+    """Modeled search emissions of observed arrivals. offset: viewer's minutes ahead of UTC."""
+    require(lot in ("demo", "live", "replay"), "Unknown lot", 404)
+    model = EmissionsModel(load_config())
+    with lock:
+        gate(request)
+        # Each rise in occupied bays is an arrival. Readings pause when nobody uses the
+        # hosted app, so a change across a gap says nothing about when cars arrived.
+        rows = site.rows(
+            """SELECT hour,before,capacity,SUM(CASE WHEN used>before THEN used-before ELSE 0 END) AS arrivals,
+                 SUM(ts-earlier) AS observed
+               FROM (SELECT ts,used,capacity,(ts+?)/3600 AS hour,LAG(used) OVER w AS before,
+                 LAG(capacity) OVER w AS size,LAG(ts) OVER w AS earlier
+                 FROM samples WHERE lot=? AND ts>=? WINDOW w AS (ORDER BY ts)) AS readings
+               WHERE capacity>0 AND size=capacity AND ts-earlier<=60
+               GROUP BY hour,before,capacity""",
+            offset * 60,
+            lot,
+            int(time.time()) - days * 86400,
+        )
+        with site.transaction():
+            bays, _ = site.bays(lot)
+    distances = [b["distance"] for b in bays]
+    scale = 1 if lot == "demo" else model.e["metres_per_pixel"]
+    metres = scale * sum(distances) / len(distances) if distances else 30.0
+    return {
+        **model.history(rows, metres),
+        "metres": metres,
+        "litresPerSecond": model.litres(1),
+        "kgPerSecond": model.co2_kg(model.litres(1)),
+        "assumptions": {k: v for k, v in model.e.items() if not k.startswith("_")},
+    }
 
 
 @app.post("/local/upload")

@@ -1,4 +1,5 @@
 import Library, { type Source } from "./Library";
+import Emissions from "./Emissions";
 import { Appearance, Password, Settings, type Config } from "./Preferences";
 import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
@@ -93,7 +94,6 @@ type Snapshot = {
     frame_size: number[];
     source: { name: string };
     accuracy: Record<string, { accuracy: number }>;
-    emissions: Record<string, number>;
   };
 };
 type Action = (
@@ -1310,7 +1310,6 @@ function Desk({ s, act }: { s: Snapshot; act: Action }) {
 }
 
 function Reports({ s }: { s: Snapshot }) {
-  const em = s.feed?.emissions;
   return (
     <>
       <section className="panel stack">
@@ -1344,24 +1343,17 @@ function Reports({ s }: { s: Snapshot }) {
           sampled every 10 seconds when available
         </small>
       </section>
-      <section className="panel stack">
-        <h2>
-          <Leaf /> Sustainability
-        </h2>
-        {em ? (
-          <p>
-            Estimated savings · {em.co2_kg_saved.toFixed(3)} kg CO₂ ·{" "}
-            {em.fuel_l_saved.toFixed(3)} L fuel ·{" "}
-            {(em.search_min_unguided - em.search_min_guided).toFixed(1)} min of
-            search time. Based on modeled search times and idle consumption.
-          </p>
-        ) : (
-          <p>
-            See estimated savings from guided arrivals in the simulator. Live
-            camera estimates appear after you connect a feed.
-          </p>
-        )}
-      </section>
+      {!hosted && (
+        <section className="panel stack">
+          <h2>
+            <Leaf /> Sustainability
+          </h2>
+          <p>See the CO₂, fuel and search time that guidance avoids.</p>
+          <a className="button soft" href="#Emissions">
+            Open emissions
+          </a>
+        </section>
+      )}
       <section className="panel stack">
         <h2>Model evaluation</h2>
         <small>
@@ -1391,7 +1383,7 @@ function Reports({ s }: { s: Snapshot }) {
           </table>
         </div>
         <p>
-          The ensemble uses 45% CNN and 55% HOG-SVM at a 0.45 cutoff. Camera
+          The ensemble uses 65% CNN and 35% HOG-SVM at a 0.55 cutoff. Camera
           replay scores can vary by lighting and location.
         </p>
       </section>
@@ -1412,6 +1404,7 @@ function Admin({ s, act }: { s: Snapshot; act: Action }) {
     "Camera",
     "Reservations",
     "Reports",
+    ...(hosted ? [] : ["Emissions"]),
     "Settings",
   ];
   const icons = [
@@ -1420,6 +1413,7 @@ function Admin({ s, act }: { s: Snapshot; act: Action }) {
     Camera,
     Ticket,
     ChartNoAxesCombined,
+    ...(hosted ? [] : [Leaf]),
     Settings2,
   ];
   return (
@@ -1509,6 +1503,7 @@ function Admin({ s, act }: { s: Snapshot; act: Action }) {
           ))}
         {page === "Reservations" && <Desk s={s} act={act} />}
         {page === "Reports" && <Reports s={s} />}
+        {page === "Emissions" && !hosted && <Emissions lot={lot} />}
         {page === "Settings" && (
           <Settings
             config={s.config}

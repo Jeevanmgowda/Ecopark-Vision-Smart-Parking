@@ -13,6 +13,7 @@ from torch import nn
 
 from ecopark import data_root
 from ecopark import training as t
+from tools.retune_ensemble import choose
 
 OUT = Path("models/camera_real")
 VAL = ("UFPR04", "CNR-EXT-camera8")
@@ -151,22 +152,12 @@ def main():
 
     a, b = probabilities(va)
 
-    def quality(weight, cutoff):
-        p = weight * a + (1 - weight) * b > cutoff
-        tp = np.sum(p & (y[va] == 1))
-        f1 = 2 * tp / (p.sum() + y[va].sum())
-        return 0.5 * (f1 + np.mean(p == y[va]))
-
-    score, weight, cutoff = max(
-        (quality(k / 20, c / 100), k / 20, c / 100)
-        for k in range(21)
-        for c in range(15, 86)
-    )
+    cost, weight, cutoff = choose(a, b, y[va])
     report = {
         "dataset": audit,
         "seed": 42,
         "epochs": history,
-        "validation_score": score,
+        "validation_cost": cost,
         "ensemble_weights": {"cnn": weight, "hog_svm": 1 - weight, "threshold": 0},
         "ensemble_threshold": cutoff,
         "models": {},

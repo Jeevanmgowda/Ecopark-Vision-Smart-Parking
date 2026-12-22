@@ -22,6 +22,8 @@ Occupied is the positive class. Counts cover individual observations of spaces, 
 
 The blend reached 94.47% accuracy on CNR-EXT 9 and 81.75% on UFPR05. Test on the intended camera before using it to guide real drivers. The CNN is stronger on overall accuracy and precision. The blend is more conservative when advertising a free space. Existing live defaults are unchanged.
 
+The blend in this table is the original 45/55 choice. It was later retuned to 65% CNN and 35% SVM at a 0.55 cutoff, which scores 91.12% on the same test cameras. See reports/camera_evaluation.json and `python -m tools.retune_ensemble`.
+
 ## Replay
 
 The six clean clips contain 278 original photographs. Each image appears four times at 8 fps. The manifest gives original capture times and frame offsets. The labeled clips share source material with the existing dataset. Avoid adding the same images twice or treating the demo as an independent benchmark.

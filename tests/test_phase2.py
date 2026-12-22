@@ -111,3 +111,13 @@ def test_activate_model_run_downloads_and_reloads(tmp_path, monkeypatch):
                 assert r.json()["downloaded"] == ["cnn.onnx"]
                 assert (tmp_path / "models" / "cnn.onnx").read_bytes() == b"fake-onnx-bytes"
                 assert reloaded["n"] >= 1
+
+
+def test_blend_choice_penalises_sending_drivers_to_taken_bays():
+    from tools.retune_ensemble import choose
+
+    # One in ten of each class is ambiguous: only the cutoff decides which mistake is made.
+    y = np.array([0] * 10 + [1] * 10)
+    p = np.array([0.1] * 9 + [0.52] + [0.9] * 9 + [0.48])
+    cost, _, cutoff = choose(p, p, y)
+    assert cutoff < 0.48 and cost == pytest.approx(0.1)
