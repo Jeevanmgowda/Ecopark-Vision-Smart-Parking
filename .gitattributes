@@ -22,3 +22,6 @@ uploads/cam2_left_overcast.mp4 -filter -diff -merge -text
 uploads/cam3_right_rain.mp4 -filter -diff -merge -text
 uploads/cam4_oblique_dusk_night.mp4 -filter -diff -merge -text
 uploads/cam5_rotated_morning_fog.mp4 -filter -diff -merge -text
+models/cnn.onnx -filter -diff -merge -text
+models/forecaster.joblib -filter -diff -merge -text
+models/hog_svm.joblib -filter -diff -merge -text
