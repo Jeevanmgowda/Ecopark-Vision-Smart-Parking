@@ -18,6 +18,8 @@ from test_postgres import pg  # noqa: F401
 from test_replicas import replica
 
 H = {"X-Eco": "1"}
+# Bundled with the repository, unlike the PKLot photographs.
+RECORDING = {"action": "video", "value": "camera_demo_ufpr05_cloudy_2013-03-14.mp4"}
 
 
 def admin_client(app, folder):
@@ -46,7 +48,7 @@ def test_worker_and_connection_recovery(pg):
         a.site.worker.wait()
         assert c.post("/local/action", json={"action": "weather", "value": "night"}).is_success
         assert c.get("/local/animation").json()["weather"] == "night"
-        assert c.post("/local/source", json={"action": "dataset", "value": "UFPR04"}).is_success
+        assert c.post("/local/source", json=RECORDING).is_success
         assert c.get("/local/state?lot=replay").json()["feed"]["clock"]
 
         # The app must reconnect itself, without failing the first visitor's request.
@@ -89,7 +91,7 @@ def test_smoother_state_from_another_version_is_ignored(pg):
     a = replica(pg / "a")
     c = admin_client(a, pg)
     try:
-        assert c.post("/local/source", json={"action": "dataset", "value": "UFPR04"}).is_success
+        assert c.post("/local/source", json=RECORDING).is_success
         assert c.get("/local/state?lot=replay").json()["fresh"]
         with a.camera_lock, a.lock:  # as if the previous release had saved the last frame
             row = a.site.db.execute("SELECT cursor_data FROM latest_frame").fetchone()
