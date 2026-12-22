@@ -20,6 +20,7 @@ import os
 import sys
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 
 import cv2
 import numpy as np
@@ -149,7 +150,8 @@ def training_patches(views, seed):
     """Labelled bay crops from random simulated cameras, times and weather, for training and tuning.
 
     Never reuses the seeds or camera mounts of the bundled clips, which stay a test."""
-    with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+    # Fresh processes: a fork taken after PyTorch or OpenCV started threads can deadlock.
+    with ProcessPoolExecutor(min(4, os.cpu_count() or 1), mp_context=get_context("spawn")) as pool:
         found = list(pool.map(_training_view, [100_000 + 1000 * seed + v for v in range(views)]))
     return tuple(np.array([row for part in found for row in part[k]]) for k in range(3))
 
