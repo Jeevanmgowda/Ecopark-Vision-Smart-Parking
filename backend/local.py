@@ -44,6 +44,9 @@ VIDEOS = ROOT / "uploads"
 DIST = ROOT / "frontend/dist"
 lock = threading.RLock()
 attempts = defaultdict(deque)
+# Requests a minute from one address. Anything not listed (sign-in, passwords, backups)
+# stays at 15, which is what slows down password guessing.
+LIMITS = {"scan": 120, "reserve": 30, "upload": 30}
 # The hosting proxy rejects request bodies over 4.5 MB before they reach the app.
 UPLOAD_LIMIT = 4_000_000 if os.getenv("ECOPARK_CONTAINER") == "1" else 250_000_000
 
@@ -516,7 +519,7 @@ def client(request):
 
 
 def limit(request, key):
-    # shortcut: counters are per instance, so N instances allow N x 15/min; move to Postgres if that matters.
+    # shortcut: counters are per instance, so N instances allow N times as many; move to Postgres if that matters.
     now = time.time()
     address = client(request)
     if len(attempts) >= 4096:
@@ -531,7 +534,7 @@ def limit(request, key):
     q = attempts[(address, key)]
     while q and now - q[0] > 60:
         q.popleft()
-    require(len(q) < 15, "Try again in a minute.", 429)
+    require(len(q) < LIMITS.get(key, 15), "Try again in a minute.", 429)
     q.append(now)
 
 

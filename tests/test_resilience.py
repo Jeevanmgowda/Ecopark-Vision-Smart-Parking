@@ -280,3 +280,21 @@ def test_video_swap_while_camera_runs(pg):
         t.join()
         c.__exit__(None, None, None)
     assert codes and max(codes) < 500 and codes.count(200) > 5, sorted(set(codes))
+
+
+@pytest.mark.parametrize("key,allowed", [("account", 15), ("password", 15), ("backup", 15), ("scan", 120), ("reserve", 30), ("upload", 30)])
+def test_everyday_actions_allow_more_than_password_attempts(key, allowed):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from backend import local
+
+    visitor = SimpleNamespace(headers={}, client=SimpleNamespace(host="203.0.113.9"))
+    local.attempts.clear()
+    for _ in range(allowed):
+        local.limit(visitor, key)
+    with pytest.raises(HTTPException) as refused:
+        local.limit(visitor, key)
+    assert refused.value.status_code == 429
+    local.attempts.clear()

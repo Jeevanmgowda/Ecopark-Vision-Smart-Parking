@@ -135,3 +135,48 @@ def test_diagonal_bays_crop_the_whole_bay():
     assert warp_patch(img, poly, size=64, margin=0.12).std() > 50
     # Upright rectangles keep their previous order.
     assert order_quad([[10, 10], [50, 10], [50, 90], [10, 90]]).tolist() == [[10, 10], [50, 10], [50, 90], [10, 90]]
+
+
+def test_web_app_skips_general_models_on_bays_with_their_own():
+    import numpy as np
+
+    from ecopark import load_config
+    from ecopark.ai_model import SlotClassifiers
+    from ecopark.engine import Engine
+    from ecopark.storage import Store
+
+    def engine(tmp, local, method="ensemble"):
+        cfg = load_config()
+        cfg.update(local=local, ensemble_threshold=0.61)
+        cfg["ensemble_weights"] = {"cnn": 0.65, "hog_svm": 0.35, "threshold": 0}
+        e = Engine(cfg=cfg, store=Store(str(tmp)))
+        ok, msg = e.set_source({"kind": "video", "path": "uploads/pklot_ufpr05_cloudy_2013-03-15.mp4"})
+        assert ok, msg
+        # One bay the camera model does not know.
+        e.slots = [*e.slots, {**e.slots[0], "id": "NEW", "poly": [[5, 5], [70, 5], [70, 90], [5, 90]]}]
+        e.clf, e.method, e.sizes = SlotClassifiers("models/camera_real"), method, []
+        for name in ("predict_svm", "predict_cnn"):
+            def spy(patches, *net, real=getattr(e.clf, name), name=name):
+                e.sizes.append((name, len(patches), bool(net)))
+                return real(patches, *net)
+            setattr(e.clf, name, spy)
+        return e
+
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        full, lean = engine(Path(d) / "a.db", False), engine(Path(d) / "b.db", True)
+        for _ in range(4):
+            full._tick()
+            lean._tick()
+            a, b = ([(s["occupied"], s["probs"]["ensemble"]) for s in e.state["slots"]] for e in (full, lean))
+            assert [x[0] for x in a] == [x[0] for x in b]
+            np.testing.assert_allclose([x[1] for x in a], [x[1] for x in b], atol=2e-3)
+        n = len(lean.slots)
+        assert set(lean.sizes) == {("predict_svm", 1, False), ("predict_cnn", 1, False), ("predict_cnn", n - 1, True)}
+        assert set(full.sizes) == {("predict_svm", n, False), ("predict_cnn", n, False), ("predict_cnn", n - 1, True)}
+        # Choosing another method runs it on every bay again.
+        one = engine(Path(d) / "c.db", True, "hog_svm")
+        one._tick()
+        assert one.state["method"] == "hog_svm" and ("predict_svm", n, False) in one.sizes
