@@ -96,7 +96,9 @@ export default function Reports({ s }: { s: Snapshot }) {
           <div>
             <h2>Detection accuracy</h2>
             <p>
-              Measured on 11,990 real parking-space photos kept out of training.
+              Measured on{" "}
+              {s.models.ensemble?.n?.toLocaleString("en-US") ?? ""} real
+              parking-space photos kept out of training.
             </p>
           </div>
         </div>
@@ -130,7 +132,7 @@ export default function Reports({ s }: { s: Snapshot }) {
         </div>
         <small>
           Occupied is the positive class. The ensemble uses 65% CNN and 35%
-          HOG-SVM at a 0.55 cutoff. Results on your own camera vary with light
+          HOG-SVM at a 0.61 cutoff. Results on your own camera vary with light
           and location.
         </small>
       </section>

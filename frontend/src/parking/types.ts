@@ -50,7 +50,7 @@ export type Snapshot = {
   stats: { ts: number; used: number; capacity: number; free: number }[];
   models: Record<
     string,
-    { accuracy: number; precision: number; recall: number; f1: number }
+    { accuracy: number; precision: number; recall: number; f1: number; n?: number }
   >;
   camera: string;
   videos: string[];
