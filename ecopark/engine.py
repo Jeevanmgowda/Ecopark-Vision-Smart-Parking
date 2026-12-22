@@ -158,7 +158,7 @@ class Engine:
                 self.status_msg = f"Error: {e}"
                 time.sleep(0.5)
             dt = time.time() - t0
-            self.fps_meas = 0.9 * self.fps_meas + 0.1 * (1.0 / max(dt, 1e-3))
+            self.fps_meas = 0.9 * self.fps_meas + 0.1 / max(dt, 1.0 / fps)
             time.sleep(max(0.0, 1.0 / fps - dt))
 
     # ================================================================ controls

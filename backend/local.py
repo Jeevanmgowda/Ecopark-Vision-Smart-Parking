@@ -1127,14 +1127,21 @@ def source(request: Request, body: Action):
 
 
 @app.get("/local/frame")
-def frame(request: Request, raw: bool = False):
+def frame(request: Request, raw: bool = False, after: float = 0.0):
     with lock:
         gate(request)
         e = site.engine
     if site.shared:
-        return Response(site.shared.frame(raw), media_type="image/jpeg")
-    require(e and e.raw is not None, "Camera loading", 404)
-    return Response(e.snapshot_jpeg() if raw else e.jpeg, media_type="image/jpeg")
+        stamp, image = site.shared.frame(raw, after)
+    else:
+        require(e and e.raw is not None, "Camera loading", 404)
+        stamp, image = e.state.get("observed", 0.0), None
+        if stamp != after:
+            image = e.snapshot_jpeg() if raw else e.jpeg
+    headers = {"X-Frame": repr(float(stamp))}
+    if image is None:
+        return Response(status_code=204, headers=headers)
+    return Response(image, media_type="image/jpeg", headers=headers)
 
 
 @app.get("/local/detect")

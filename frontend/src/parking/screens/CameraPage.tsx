@@ -33,40 +33,57 @@ const methods: Record<string, string> = {
 
 /** The picture with its predictions drawn in by the server. */
 function Feed({ name }: { name: string }) {
-  const [rev, update] = useState(0);
   const [state, tell] = useState<"wait" | "ok" | "lost">("wait");
   const box = useRef<HTMLDivElement>(null);
-  // Request the next frame only after this one arrives: a timer would abort
-  // slow loads over the internet and the picture would stop updating.
-  const asked = useRef(0);
-  const timer = useRef(0);
-  function next(delay: number) {
-    clearTimeout(timer.current);
-    const wait = Math.max(0, delay - (performance.now() - asked.current));
-    timer.current = window.setTimeout(function again() {
-      if (document.hidden) {
-        timer.current = window.setTimeout(again, 1000);
-        return;
+  const picture = useRef<HTMLImageElement>(null);
+  // Ask for frames at the camera's pace without waiting for the last one, so the
+  // distance to the server delays the picture but does not slow it down.
+  useEffect(() => {
+    let sent = 0, shown = 0, waiting = 0, resume = 0, stamp = "", url = "", gone = false;
+    async function ask() {
+      const turn = ++sent;
+      waiting++;
+      try {
+        const r = await fetch("/local/frame" + (stamp && "?after=" + stamp), {
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!r.ok) throw Error();
+        const next = r.headers.get("X-Frame") ?? "";
+        const image = r.status === 200 ? await r.blob() : null;
+        // Replies can overtake each other: never go back to an older frame.
+        if (gone || turn < shown) return;
+        shown = turn;
+        if (image && next !== stamp && picture.current) {
+          const old = url;
+          stamp = next;
+          url = picture.current.src = URL.createObjectURL(image);
+          if (old) URL.revokeObjectURL(old);
+        }
+        tell("ok");
+      } catch {
+        if (gone || turn < shown) return;
+        resume = performance.now() + 1500;
+        tell("lost");
+      } finally {
+        waiting--;
       }
-      asked.current = performance.now();
-      update((n) => n + 1);
-    }, wait);
-  }
-  useEffect(() => () => clearTimeout(timer.current), []);
+    }
+    const timer = window.setInterval(() => {
+      if (!document.hidden && waiting < (stamp ? 4 : 1) && performance.now() >= resume) void ask();
+    }, 125);
+    void ask();
+    return () => {
+      clearInterval(timer);
+      gone = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, []);
   return (
     <div className="feed" ref={box}>
       <img
-        src={"/local/frame?t=" + rev}
+        ref={picture}
         alt={name + " with occupancy predictions"}
         className={state === "ok" ? "" : "dim"}
-        onLoad={() => {
-          tell("ok");
-          next(350);
-        }}
-        onError={() => {
-          tell("lost");
-          next(1500);
-        }}
       />
       {state !== "ok" && (
         <p role="status">

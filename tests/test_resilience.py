@@ -298,3 +298,35 @@ def test_everyday_actions_allow_more_than_password_attempts(key, allowed):
         local.limit(visitor, key)
     assert refused.value.status_code == 429
     local.attempts.clear()
+
+
+def test_replay_pace_and_unchanged_frames(pg):
+    """The replay runs at about 8 fps, and a frame the viewer has is not sent or fetched again."""
+    a = replica(pg / "a")
+    c = admin_client(a, pg)
+    try:
+        assert c.post("/local/source", json=RECORDING).is_success
+        first = c.get("/local/frame")
+        assert first.content.startswith(b"\xff\xd8")
+
+        seen, repeats, stamp = set(), 0, first.headers["X-Frame"]
+        end = time.time() + 3
+        while time.time() < end:
+            r = c.get("/local/frame?after=" + stamp)
+            assert r.status_code in (200, 204)
+            if r.status_code == 200:
+                assert r.content.startswith(b"\xff\xd8") and r.headers["X-Frame"] != stamp
+                stamp = r.headers["X-Frame"]
+                seen.add(stamp)
+            else:
+                assert not r.content and r.headers["X-Frame"] == stamp
+                repeats += 1
+            time.sleep(0.02)
+        assert repeats and 10 < len(seen) <= 25  # 3.3 fps would give 10 at most
+
+        # Pictures this instance made are served from memory, for both views.
+        shared = a.site.shared
+        assert {k: v[2][:2] for k, v in shared.shots.items()} == {False: b"\xff\xd8", True: b"\xff\xd8"}
+        assert c.get("/local/frame?raw=true").content != c.get("/local/frame").content
+    finally:
+        c.__exit__(None, None, None)
