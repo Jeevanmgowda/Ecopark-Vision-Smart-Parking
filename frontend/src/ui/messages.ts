@@ -5,6 +5,8 @@ export type Question = {
   title: string;
   body: ReactNode;
   action: string;
+  /** The safe answer. Say it when “Cancel” could be read two ways. */
+  keep?: string;
   danger?: boolean;
   answer: (yes: boolean) => void;
 };

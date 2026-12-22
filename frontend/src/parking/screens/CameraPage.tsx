@@ -13,7 +13,7 @@ import {
 import { EmptyState } from "../../ui/Bits";
 import { Button } from "../../ui/Button";
 import { ask, toast } from "../../ui/messages";
-import { api, percent } from "../api";
+import { api, percent, recording } from "../api";
 import Train from "../Train";
 import type { Action, Shape, Snapshot } from "../types";
 
@@ -256,7 +256,9 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
           <>
             <div className="section-head">
               <div>
-                <h2 className="wrap-any">{feed.source.name}</h2>
+                <h2 className="wrap-any" title={feed.source.name}>
+                  {recording(feed.source.name)}
+                </h2>
                 <p>
                   {Number(feed.fps).toFixed(1)} frames per second,{" "}
                   {s.layout.length} spaces marked
@@ -358,7 +360,9 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
               >
                 {(kind === "video" ? s.videos : ["UFPR04", "UFPR05", "PUCPR"]).map(
                   (x) => (
-                    <option key={x}>{x}</option>
+                    <option key={x} value={x}>
+                      {recording(x)}
+                    </option>
                   ),
                 )}
               </select>

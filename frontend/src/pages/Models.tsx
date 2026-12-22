@@ -62,7 +62,7 @@ export default function Models() {
           {m?.models ? <>
             <thead><tr><th>Model</th><th className="right">Accuracy</th><th className="right">Precision</th><th className="right">Recall</th><th className="right">F1</th><th className="right">Latency / bay</th></tr></thead>
             <tbody>{order.map(k => { const r = m.models[k]; return (
-              <tr key={k}><th scope="row" className="nowrap">{MODEL_NAMES[k]} {k === best && <span className="badge free">Best</span>}</th><td className="right">{pct1(r.accuracy)}</td>
+              <tr key={k}><th scope="row" className="nowrap">{MODEL_NAMES[k]} {k === best && <span className="badge free best">Best</span>}</th><td className="right">{pct1(r.accuracy)}</td>
                 <td className="right">{pct1(r.precision)}</td><td className="right">{pct1(r.recall)}</td><td className="right">{r.f1.toFixed(3)}</td>
                 <td className="right">{r.ms_per_slot != null ? r.ms_per_slot.toFixed(2) + ' ms' : '–'}</td></tr>) })}</tbody>
           </> : <tbody><tr><td className="muted">No trained models</td></tr></tbody>}

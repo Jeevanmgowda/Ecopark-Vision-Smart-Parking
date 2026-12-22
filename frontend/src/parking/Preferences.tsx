@@ -369,7 +369,6 @@ export function Appearance() {
   return (
     <label className="check">
       <input
-       className="input"
         type="checkbox"
         checked={reduce}
         onChange={(e) => {

@@ -14,6 +14,23 @@ function niceTicks(min: number, max: number, count: number) {
   return out
 }
 
+/** Value ticks that also mark a stated maximum, such as the size of the lot. */
+function valueTicks(y0: number, y1: number, stated: boolean) {
+  const out = niceTicks(y0, y1, 5), step = out[1] - out[0], last = out[out.length - 1]
+  if (!stated || !(step > 0) || last >= y1) return out
+  if (y1 - last < step * .6) out.pop()
+  return [...out, y1]
+}
+
+/** Label recorded moments when there are few, and even steps when there are many. */
+function timeTicks(xs: number[], x0: number, x1: number, n: number) {
+  const own = [...new Set(xs)].sort((a, b) => a - b)
+  if (own.length > 40) return Array.from({ length: n + 1 }, (_, i) => x0 + (x1 - x0) * i / n)
+  const every = Math.ceil((own.length - 1) / n) || 1, gap = (x1 - x0) / n * .7, out: number[] = []
+  own.forEach((v, i) => { if (i % every === 0 && (!out.length || v - out[out.length - 1] >= gap)) out.push(v) })
+  return out
+}
+
 function useWidth() {
   const ref = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(600)
@@ -61,7 +78,7 @@ export function LineChart({ series, yMin, yMax, yFmt = String, xFmt = (v: number
   useDismiss(ref, !!hover, () => setHover(null))
   const live = series.filter(s => s.points.length)
   if (!live.length) return <div ref={ref} className="chart" style={{ height }}><div className="empty">{empty}</div></div>
-  const H = height, m = { l: 50, r: 14, t: 10, b: 26 }
+  const H = height, m = { l: 50, r: 24, t: 10, b: 26 }
   const xs = live.flatMap(s => s.points.map(p => p[0]))
   const x0 = Math.min(...xs); let x1 = Math.max(...xs); if (x1 === x0) x1 = x0 + 1
   const ys = live.flatMap(s => s.points.map(p => p[1]))
@@ -70,6 +87,7 @@ export function LineChart({ series, yMin, yMax, yFmt = String, xFmt = (v: number
   const X = (v: number) => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r)
   const Y = (v: number) => H - m.b - (v - y0) / (y1 - y0) * (H - m.t - m.b)
   const nx = Math.max(2, Math.floor((W - m.l - m.r) / 110))
+  const rows = valueTicks(y0, y1, yMax !== undefined)
   const at = (e: PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width
     if (px >= m.l && px <= W - m.r) setHover({ px, cx: e.clientX, cy: e.clientY })
@@ -92,11 +110,10 @@ export function LineChart({ series, yMin, yMax, yFmt = String, xFmt = (v: number
     <div ref={ref} className="chart" style={{ height }}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}
         onPointerDown={at} onPointerMove={at} onPointerLeave={e => { if (e.pointerType === 'mouse') setHover(null) }}>
-        <g className="grid">{niceTicks(y0, y1, 5).map(t => <line key={t} x1={m.l} x2={W - m.r} y1={Y(t)} y2={Y(t)} />)}</g>
+        <g className="grid">{rows.map(t => <line key={t} x1={m.l} x2={W - m.r} y1={Y(t)} y2={Y(t)} />)}</g>
         <g className="axis">
-          {niceTicks(y0, y1, 5).map(t => <text key={t} x={m.l - 8} y={Y(t) + 4} textAnchor="end">{yFmt(t)}</text>)}
-          {Array.from({ length: nx + 1 }, (_, i) => { const v = x0 + (x1 - x0) * i / nx
-            return <text key={i} x={X(v)} y={H - 6} textAnchor={i === 0 ? 'start' : i === nx ? 'end' : 'middle'}>{xFmt(v)}</text> })}
+          {rows.map(t => <text key={t} x={m.l - 8} y={Y(t) + 4} textAnchor="end">{yFmt(t)}</text>)}
+          {timeTicks(xs, x0, x1, nx).map(v => <text key={v} x={X(v)} y={H - 6} textAnchor="middle">{xFmt(v)}</text>)}
         </g>
         <line className="baseline" x1={m.l} x2={W - m.r} y1={Y(y0)} y2={Y(y0)} />
         {live.map(s => {

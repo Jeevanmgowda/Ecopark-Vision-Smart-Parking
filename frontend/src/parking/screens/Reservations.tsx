@@ -7,7 +7,7 @@ import {
   Ticket,
   WifiOff,
 } from "lucide-react";
-import { EmptyState, StatusBadge } from "../../ui/Bits";
+import { EmptyState, StatusBadge, stateName } from "../../ui/Bits";
 import { Button } from "../../ui/Button";
 import { ask, toast } from "../../ui/messages";
 import { clock, countdown } from "../api";
@@ -168,7 +168,9 @@ export function Activity({ s, limit = 40 }: { s: Snapshot; limit?: number }) {
                 <span>
                   {rest.length ? (
                     <>
-                      <b>{bay}</b> {rest.join(", ")}
+                      <b>{bay}</b>{" "}
+                      {rest.length > 1 && `for ${rest[0]} `}
+                      {(stateName(rest.at(-1)!)).toLowerCase()}
                     </>
                   ) : (
                     e.note

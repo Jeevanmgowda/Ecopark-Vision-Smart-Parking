@@ -13,6 +13,7 @@ import {
   Settings2,
   Ticket,
   TriangleAlert,
+  UserRound,
   type LucideIcon,
 } from "lucide-react";
 import { Metric, Metrics, Occupancy, Skeleton } from "../../ui/Bits";
@@ -57,7 +58,17 @@ const current = () => {
   return pages.includes(p) ? p : "Overview";
 };
 
-function Nav({ page, s, go }: { page: string; s: Snapshot; go?: () => void }) {
+function Nav({
+  page,
+  s,
+  go,
+  account,
+}: {
+  page: string;
+  s: Snapshot;
+  go?: () => void;
+  account?: () => void;
+}) {
   const alerts = s.active.filter((p) => flagged(p, s)).length;
   return (
     <nav className="sidenav" aria-label="Administration">
@@ -82,6 +93,12 @@ function Nav({ page, s, go }: { page: string; s: Snapshot; go?: () => void }) {
         </div>
       ))}
       <div className="end">
+        {account && (
+          <button type="button" onClick={account}>
+            <UserRound aria-hidden="true" />
+            <span>{s.profile?.name || "Account"}</span>
+          </button>
+        )}
         <a href={link("/")} title="All dashboards">
           <House aria-hidden="true" />
           <span>All dashboards</span>
@@ -94,35 +111,36 @@ function Nav({ page, s, go }: { page: string; s: Snapshot; go?: () => void }) {
 function Distribution({ s }: { s: Snapshot }) {
   const total = s.bays.length;
   const count = (x: string) => s.bays.filter((b) => b.state === x).length;
-  const rows = [
-    ["occupied", "Occupied", s.used],
-    ["held", "Reserved", count("held")],
-    ["free", "Available", s.free.length],
-  ] as [string, string, number][];
-  const rest = total - rows.reduce((n, r) => n + r[2], 0);
-  if (rest > 0) rows.push(["", "Changing or restricted", rest]);
+  const held = count("held");
+  // The strip above already has the available and occupied counts.
+  const rows = (
+    [
+      ["held", "Reserved", held],
+      ["", "Changing or restricted", total - s.used - held - s.free.length],
+    ] as [string, string, number][]
+  ).filter((r) => r[2] > 0);
   return (
     <section className="card stack">
-      <div className="section-head">
-        <h2>Right now</h2>
-      </div>
+      <h2>Right now</h2>
       {s.fresh && total ? (
         <>
           <p className="big num">
             {Math.round((100 * s.used) / total)}%<small> occupied</small>
           </p>
-          <Occupancy occupied={s.used} held={count("held")} total={total} />
-          <dl className="split-list">
-            {rows.map(([tone, name, n]) => (
-              <div key={name}>
-                <dt>
-                  <i className={"key " + tone} />
-                  {name}
-                </dt>
-                <dd className="num">{n}</dd>
-              </div>
-            ))}
-          </dl>
+          <Occupancy occupied={s.used} held={held} total={total} />
+          {!!rows.length && (
+            <dl className="split-list">
+              {rows.map(([tone, name, n]) => (
+                <div key={name}>
+                  <dt>
+                    <i className={"key " + tone} />
+                    {name}
+                  </dt>
+                  <dd className="num">{n}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
         </>
       ) : (
         <p className="muted">
@@ -169,27 +187,29 @@ function Overview({ s, act }: { s: Snapshot; act: Action }) {
           note={s.active.length ? due + " still to arrive" : undefined}
         />
       </Metrics>
-      <div className="split even">
-        <ParkingMap
-          title="Lot map"
-          bays={s.bays}
-          selected={s.fresh ? s.free[0] : undefined}
-          pickable={() => false}
-          guide={s.fresh}
-        />
-        <Distribution s={s} />
-      </div>
-      <div className="split even">
-        <section className="card stack">
-          <div className="section-head">
-            <h2>Occupied spaces</h2>
-            <a className="btn btn-plain" href="#Reports">
-              Reports <ArrowRight />
-            </a>
-          </div>
-          <OccupancyHistory s={s} />
-        </section>
-        <Activity s={s} limit={12} />
+      <div className="split">
+        <div className="stack">
+          <ParkingMap
+            title="Lot map"
+            bays={s.bays}
+            selected={s.fresh ? s.free[0] : undefined}
+            pickable={() => false}
+            guide={s.fresh}
+          />
+          <section className="card stack">
+            <div className="section-head">
+              <h2>Occupied spaces</h2>
+              <a className="btn btn-plain" href="#Reports">
+                Reports <ArrowRight />
+              </a>
+            </div>
+            <OccupancyHistory s={s} />
+          </section>
+        </div>
+        <div className="stack">
+          <Distribution s={s} />
+          <Activity s={s} limit={12} />
+        </div>
       </div>
       <Reservations s={s} act={act} />
     </div>
@@ -244,7 +264,15 @@ export default function Admin({
       </aside>
       {menu && (
         <Dialog kind="drawer" title="Menu" close={() => open(false)}>
-          <Nav page={page} s={s} go={() => open(false)} />
+          <Nav
+            page={page}
+            s={s}
+            go={() => open(false)}
+            account={() => {
+              open(false);
+              openAccount();
+            }}
+          />
         </Dialog>
       )}
       <div className="workspace">

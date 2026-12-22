@@ -43,7 +43,7 @@ export default function PassCard({
   const left = b.expires - s.now;
   const usable = b.state === "held" || (b.state === "conflict" && confirmed);
   return (
-    <section className="ticket" aria-label={"Parking pass " + b.id}>
+    <section className="ticket" tabIndex={-1} aria-label={"Parking pass " + b.id}>
       <header>
         <div>
           <span>{s.source?.title || lots[lot]}</span>
@@ -153,10 +153,11 @@ export default function PassCard({
                     ? `${b.bay} goes back to other drivers straight away.`
                     : "You lose your place in the queue.",
                   action: "Cancel reservation",
+                  keep: "Keep it",
                   danger: true,
                 })
               )
-                await act("cancel");
+                if (await act("cancel")) window.scrollTo({ top: 0 });
             }}
           >
             Cancel reservation

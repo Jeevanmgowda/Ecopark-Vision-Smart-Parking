@@ -23,6 +23,7 @@
   --surface: #ffffff;
   --surface-2: #f1f5f9;
   --surface-3: #e6ecf2;
+  --raised: #ffffff;
   --border: #e2e8f0;
   --border-strong: #8391a5;
   --text: #0f172a;
@@ -86,6 +87,7 @@
   --surface: #111827;
   --surface-2: #1a2436;
   --surface-3: #263247;
+  --raised: #42526c;
   --border: #293548;
   --border-strong: #6b7c95;
   --text: #f8fafc;

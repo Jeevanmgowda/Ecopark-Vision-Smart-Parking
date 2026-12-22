@@ -17,6 +17,10 @@ describe('Shared interface parts', () => {
     act(() => { answer = ask({ title: 'Remove?', body: 'Gone for good.', action: 'Remove' }) })
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await expect(answer).resolves.toBe(false)
+    act(() => { answer = ask({ title: 'Cancel this reservation?', body: 'It goes back.', action: 'Cancel reservation', keep: 'Keep it' }) })
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }))
+    await expect(answer).resolves.toBe(false)
   })
 
   it('announces errors as alerts', () => {

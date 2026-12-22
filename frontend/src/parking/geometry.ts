@@ -37,14 +37,15 @@ export const spines = { entry: ENTRY_SPINE_X, exit: EXIT_SPINE_X };
 
 /**
  * Lays bays out for drawing. The simulated lot has real roads and bay sizes,
- * and turns a quarter anticlockwise on tall screens so bays stay easy to tap.
+ * and turns a quarter clockwise on tall screens. Bays stay easy to tap and the
+ * entry comes first, at the top.
  * Camera lots only have the image position of each bay, so they get equal
  * boxes that just fit between neighbours, cropped to where the bays are.
  */
 export function layout(bays: Bay[], turned: boolean): Scene {
   if (bays.length && bays.every((b) => b.aisle)) {
     const road = (x: number, y: number): [number, number] =>
-      turned ? [y, CANVAS_WIDTH - x] : [x, y];
+      turned ? [CANVAS_HEIGHT - y, x] : [x, y];
     return {
       x: 0,
       y: 0,
@@ -61,7 +62,7 @@ export function layout(bays: Bay[], turned: boolean): Scene {
           y,
           w: turned ? SLOT_H : SLOT_W,
           h: turned ? SLOT_W : SLOT_H,
-          open: turned ? (below ? "right" : "left") : below ? "down" : "up",
+          open: turned ? (below ? "left" : "right") : below ? "down" : "up",
         };
       }),
     };

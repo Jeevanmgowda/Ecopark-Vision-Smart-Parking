@@ -20,10 +20,16 @@ const Attendant = lazy(() => import("./screens/Attendant"));
 const Entrance = lazy(() => import("./screens/Entrance"));
 
 const loading = (
-  <main className="page stack">
-    <Skeleton height={120} />
-    <Skeleton height={420} />
-  </main>
+  <>
+    <TopBar />
+    <main className="page stack">
+      <p className="sr-only" role="status">
+        Loading parking data…
+      </p>
+      <Skeleton height={120} />
+      <Skeleton height={420} />
+    </main>
+  </>
 );
 
 export default function Local() {
@@ -150,7 +156,7 @@ function Dashboards() {
 
   if (!s)
     return waited ? (
-      <main className="page empty-state">
+      <main className="page empty-state connecting">
         <Brand />
         <h1>Connecting to the parking service</h1>
         <p role="status">

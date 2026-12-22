@@ -68,3 +68,11 @@ export async function api(path: string, body?: object, signal?: AbortSignal) {
   }
   return res.json();
 }
+
+/** "camera_demo_ufpr05_sunny_2013-04-09.mp4" reads as "UFPR05 sunny, 2013-04-09 (demo)". */
+export const recording = (file: string) => {
+  const m = file.match(/^(?:camera_(\w+?)|pklot)_([a-z]+\d*)_([a-z]+)_(\d{4}-\d\d-\d\d)\.\w+$/i);
+  return m
+    ? `${m[2].toUpperCase()} ${m[3]}, ${m[4]}${m[1] ? ` (${m[1]})` : ""}`
+    : file;
+};

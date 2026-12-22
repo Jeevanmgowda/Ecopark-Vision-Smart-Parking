@@ -85,10 +85,11 @@
 .cm th { padding: 4px; color: var(--text-3); font-weight: 500; font-size: 13px; }
 .cm td { padding: 12px 6px; border-radius: 8px; font-variant-numeric: tabular-nums; }
 .cm b { display: block; font: 700 18px var(--sign); }
-.heatmap { border-collapse: separate; border-spacing: 2px; width: 100%; min-width: 620px; font-size: 12px; }
-.heatmap th { padding: 2px; color: var(--text-3); font-weight: 500; text-align: center; }
+.heatmap { border-collapse: separate; border-spacing: 2px; width: 100%; min-width: 480px; table-layout: fixed; font-size: 12px; }
+.heatmap th { padding: 2px 0; color: var(--text-3); font-weight: 500; text-align: center; }
 .heatmap thead td { background: none; }
-.heatmap tbody td { height: 22px; min-width: 16px; border-radius: 3px; background: var(--surface-2); }
+.heatmap tr > :first-child { width: 34px; }
+.heatmap tbody td { height: 22px; border-radius: 3px; background: var(--surface-2); }
 .heat-scale { display: inline-block; width: 90px; height: 8px; border-radius: 99px; background: linear-gradient(90deg, color-mix(in srgb, var(--series-1) 12%, var(--surface)), color-mix(in srgb, var(--series-1) 87%, var(--surface))); }
 .bay-ranking li { display: grid; grid-template-columns: 24px 1fr auto auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px; }
 .bay-ranking li:first-child { border-top: 0; }
@@ -141,3 +142,4 @@
 @media (max-width: 420px) { .display .brand-name { display: none; } }
 .display .conn { color: #fcd34d; font-size: 15px; }
 .display .btn { --b-fg: #e2e8f0; --b-hover: #1e293b; }
+@media (max-width: 520px) { .badge.best { display: flex; width: fit-content; margin-top: 4px; } }

@@ -1,4 +1,4 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Monitor } from "lucide-react";
 import { Metric, Metrics } from "../../ui/Bits";
 import { link } from "../api";
 import { LostNotice } from "../Shell";
@@ -18,10 +18,18 @@ export default function Attendant({
   return (
     <main className="page stack loose">
       <LostNotice s={s} />
-      <div className="section-head">
+      <div className="section-head desk-head">
         <h1>Attendant desk</h1>
-        <a href={link("/display")} target="_blank" className="btn btn-ghost">
-          Open entrance display <ArrowUpRight />
+        <a
+          href={link("/display")}
+          target="_blank"
+          className="btn btn-ghost"
+          aria-label="Open entrance display"
+          title="Open entrance display"
+        >
+          <Monitor />
+          <span>Open entrance display</span>
+          <ArrowUpRight />
         </a>
       </div>
       <div className="desk">

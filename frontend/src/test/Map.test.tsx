@@ -47,3 +47,20 @@ describe('Parking map', () => {
     expect(pick).toHaveBeenCalledWith('A-01')
   })
 })
+
+describe('Parking map on a tall screen', () => {
+  it('puts the entry side first and keeps right turns to the right', () => {
+    const lot = [
+      { ...bay('A-01', .2, .85), aisle: .7 },
+      { ...bay('D-01', .2, .1), aisle: .25 },
+    ]
+    const { bays: [a, d], road } = layout(lot, true)
+    const [entryX, entryY] = road!(75, 545), [, exitY] = road!(880, 40)
+    expect(entryY).toBeLessThan(exitY)
+    expect(a.x).toBeLessThan(d.x)
+    // Driving in from the entry points right on screen, so a right turn goes down.
+    expect(road!(75, 400)[0]).toBeGreaterThan(entryX)
+    expect(road!(300, 400)[1]).toBeGreaterThan(entryY)
+    expect(a.open).toBe('right')
+  })
+})

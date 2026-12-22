@@ -414,6 +414,39 @@ export default function Emissions({ lot }: { lot: string }) {
               ]}
             />
             <small>The gap between the lines is the CO₂ avoided.</small>
+            <details>
+              <summary>View as a table</summary>
+              <div className="table-wrap" tabIndex={0} role="region" aria-label="Table">
+                <table className="tbl">
+                  <thead>
+                    <tr>
+                      {[
+                        d.days > 1 ? "Day" : "Hour",
+                        "Arrivals",
+                        "Without guidance",
+                        "With guidance",
+                        "CO₂ avoided",
+                        "Fuel saved",
+                      ].map((x) => (
+                        <th scope="col" key={x}>{x}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {buckets.map((b) => (
+                      <tr key={b.hour}>
+                        <td>{name(b.hour)}</td>
+                        <td>{b.arrivals}</td>
+                        <td>{mass(b.unguided * d.kgPerSecond)}</td>
+                        <td>{mass(b.guided * d.kgPerSecond)}</td>
+                        <td>{mass(saved(b) * d.kgPerSecond)}</td>
+                        <td>{amount(saved(b) * d.litresPerSecond)} L</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           </section>
           <div className="pair">
             <Panel
@@ -460,46 +493,13 @@ export default function Emissions({ lot }: { lot: string }) {
               data={byHour}
             />
           </Panel>
-          <details className="card">
-            <summary>View as a table</summary>
-            <div className="table-wrap" tabIndex={0} role="region" aria-label="Table">
-              <table className="tbl">
-                <thead>
-                  <tr>
-                    {[
-                      d.days > 1 ? "Day" : "Hour",
-                      "Arrivals",
-                      "Without guidance",
-                      "With guidance",
-                      "CO₂ avoided",
-                      "Fuel saved",
-                    ].map((x) => (
-                      <th scope="col" key={x}>{x}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {buckets.map((b) => (
-                    <tr key={b.hour}>
-                      <td>{name(b.hour)}</td>
-                      <td>{b.arrivals}</td>
-                      <td>{mass(b.unguided * d.kgPerSecond)}</td>
-                      <td>{mass(b.guided * d.kgPerSecond)}</td>
-                      <td>{mass(saved(b) * d.kgPerSecond)}</td>
-                      <td>{amount(saved(b) * d.litresPerSecond)} L</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
         </>
       )}
       <Planner d={d} />
       <section className="card stack">
         <h2>How this is estimated</h2>
         <p>
-          These figures are modeled, not measured from exhausts. They assume
+          These figures are modelled, not measured from exhausts. They assume
           every arriving driver follows the guidance and burns fuel.
           {lot === "demo" && " Demo lot traffic is simulated."}
           {lot === "replay" &&

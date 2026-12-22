@@ -1,5 +1,6 @@
 import { StrictMode, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import { Mark } from "./ui/Logo";
 import "./styles/tokens.css";
 import "./styles/ui.css";
 import "./styles/shell.css";
@@ -13,7 +14,14 @@ const App = document.documentElement.dataset.local || import.meta.env.VITE_ECOPA
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <Suspense fallback={<p className="empty-state" role="status">Loading parking data…</p>}>
+    <Suspense
+      fallback={
+        <div className="empty-state connecting" role="status">
+          <Mark size={44} />
+          <p>Loading EcoPark Vision…</p>
+        </div>
+      }
+    >
       <App />
     </Suspense>
   </StrictMode>,

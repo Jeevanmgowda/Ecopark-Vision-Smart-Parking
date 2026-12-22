@@ -113,7 +113,7 @@ function Roads({ scene, route }: { scene: Scene; route?: Bay }) {
     "M" + pts.map(([x, y]) => P(x, y).join(" ")).join("L");
   const arrow = (x: number, y: number, way: "east" | "north") => {
     const [cx, cy] = P(x, y);
-    const turn = (way === "east" ? 90 : 0) - (scene.turned ? 90 : 0);
+    const turn = (way === "east" ? 90 : 0) + (scene.turned ? 90 : 0);
     return (
       <path
         key={x + "," + y}
@@ -128,6 +128,15 @@ function Roads({ scene, route }: { scene: Scene; route?: Bay }) {
   const [ix, iy] = P(spines.entry, 545),
     [ox, oy] = P(spines.exit, 40);
   const aisle = route?.aisle && route.aisle * 580;
+  const way =
+    route &&
+    aisle &&
+    line(
+      [spines.entry, 524],
+      [spines.entry, aisle],
+      [route.x * 960, aisle],
+      [route.x * 960, aisle + (route.y * 580 > aisle ? 44 : -44)],
+    );
   return (
     <>
       <rect className="lane" x={0} y={0} width={scene.w} height={scene.h} rx={18} />
@@ -136,16 +145,12 @@ function Roads({ scene, route }: { scene: Scene; route?: Bay }) {
       {aisles.flatMap((y) => [230, 485, 740].map((x) => arrow(x, y, "east")))}
       {arrow(spines.entry, 310, "north")}
       {arrow(spines.exit, 310, "north")}
-      {route && aisle && (
-        <path
-          className="route"
-          d={line(
-            [spines.entry, 524],
-            [spines.entry, aisle],
-            [route.x * 960, aisle],
-            [route.x * 960, aisle + (route.y * 580 > aisle ? 44 : -44)],
-          )}
-        />
+      {way && (
+        <>
+          {/* Covers the road arrows it runs over. */}
+          <path className="route-bed" d={way} />
+          <path className="route" d={way} />
+        </>
       )}
       <g className="gatemark in" transform={`translate(${ix} ${iy})`}>
         <rect x={-33} y={-16} width={66} height={32} rx={8} />
@@ -548,6 +553,7 @@ export default function ParkingMap({
                   onClick={() => pick?.(b.id)}
                 >
                   <span className="bayid">{b.id}</span>
+                  {simulated && b.state === "free" && <small>{b.distance} m</small>}
                   <StatusBadge state={b.state} />
                 </button>
               </li>

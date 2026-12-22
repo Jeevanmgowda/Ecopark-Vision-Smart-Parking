@@ -18,6 +18,9 @@ body {
 h1, h2, h3, h4, p, ul, ol, dl, dd, figure {
   margin: 0;
 }
+p, small, dd {
+  text-wrap: pretty;
+}
 ul, ol {
   padding: 0;
   list-style: none;
@@ -375,7 +378,7 @@ input[type="range"] {
   color: var(--text);
 }
 .seg.active {
-  background: var(--surface);
+  background: var(--raised);
   color: var(--text);
   box-shadow: 0 1px 3px #0f172a26;
 }
@@ -604,6 +607,16 @@ input[type="range"] {
 .empty-state p {
   max-width: 44ch;
 }
+.connecting {
+  min-height: 80dvh;
+}
+.connecting h1 {
+  color: var(--text);
+}
+.connecting > svg {
+  width: 44px;
+  height: 44px;
+}
 .empty-state .btn {
   margin-top: 8px;
 }
@@ -661,7 +674,7 @@ input[type="range"] {
     font-size: 13px;
   }
   .tbl th, .tbl td, .tbl tbody th {
-    padding-inline: 5px;
+    padding-inline: 3px;
   }
   .tbl.records {
     font-size: 15px;

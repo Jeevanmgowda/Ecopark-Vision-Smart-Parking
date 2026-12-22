@@ -54,7 +54,7 @@ export function Feedback() {
                 className="grow"
                 onClick={() => question.answer(false)}
               >
-                Cancel
+                {question.keep ?? "Cancel"}
               </Button>
               <Button
                 variant={question.danger ? "danger" : "primary"}

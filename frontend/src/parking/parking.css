@@ -219,6 +219,11 @@
 .map .gatemark.in text {
   fill: var(--on-accent);
 }
+.map .route-bed {
+  fill: none;
+  stroke: var(--asphalt);
+  stroke-width: 26;
+}
 .map .route {
   fill: none;
   stroke: var(--selected);
@@ -256,8 +261,11 @@
 .slot.free text {
   fill: var(--free-text);
 }
-.slot.free[role="button"]:hover .fill {
-  fill: color-mix(in srgb, var(--free-soft), var(--free) 28%);
+/* Touch screens keep the hover state after a tap, which hid the selection. */
+@media (hover: hover) {
+  .slot.free[role="button"]:not(.chosen):hover .fill {
+    fill: color-mix(in srgb, var(--free-soft), var(--free) 28%);
+  }
 }
 .slot.occupied .fill {
   fill: var(--occupied-soft);
@@ -310,7 +318,7 @@
 .slot.chosen .car .glass {
   fill: #2f55a8;
 }
-.slot:focus-visible {
+.slot:focus {
   outline: none;
 }
 .slot:focus-visible .fill {
@@ -372,17 +380,17 @@
   gap: 7px;
 }
 .legend svg {
+  flex: none;
   width: 20px;
   height: 20px;
 }
 @media (max-width: 640px) {
   .map-foot .legend {
     display: grid;
+    white-space: nowrap;
     grid-template-columns: auto auto;
-    gap: 4px 14px;
+    gap: 4px 12px;
   }
-}
-@media (max-width: 379px) {
   .map-foot {
     flex-wrap: wrap;
   }
@@ -410,6 +418,10 @@
   color: var(--text);
   font-size: 17px;
   cursor: pointer;
+}
+.bay-list small {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 .bay-list button:disabled {
   color: var(--text-2);
@@ -460,6 +472,12 @@
   color: var(--selected-text);
   font-size: 26px;
 }
+.dock-info > strong.none {
+  background: var(--surface-3);
+  color: var(--text-2);
+  font: 620 17px var(--font);
+  padding-top: 5px;
+}
 .dock-title {
   display: block;
   font-weight: 580;
@@ -471,27 +489,17 @@
 }
 .forecast {
   display: grid;
-  gap: 12px;
+  gap: 2px;
 }
-.forecast dl {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-}
-.forecast dl div + div {
-  border-left: 1px solid var(--border);
-  padding-left: 14px;
-}
-.forecast dt {
-  color: var(--text-3);
-  font-size: 13px;
-}
-.forecast dd {
+.forecast p {
   color: var(--text-2);
-  font-size: 14px;
 }
 .forecast b {
   color: var(--text);
   font-size: 22px;
+}
+.has-tabs > .notice {
+  margin-bottom: 16px;
 }
 .tabbar {
   display: none;
@@ -541,6 +549,10 @@
   .tabbar a[aria-current] {
     color: var(--accent-text);
   }
+  /* The tab bar already has Account. */
+  body:has(.tabbar) .account-btn {
+    display: none;
+  }
   .tabbar a:focus-visible {
     outline-offset: -4px;
   }
@@ -587,6 +599,7 @@
     border-width: 1px;
     border-radius: var(--r-card);
     box-shadow: none;
+    padding: 14px;
   }
   .has-tabs:has(.dock) {
     padding-bottom: calc(72px + env(safe-area-inset-bottom));
@@ -594,6 +607,7 @@
   .tabbar a {
     min-height: 48px;
     grid-auto-flow: column;
+    justify-content: center;
     gap: 8px;
     font-size: 14px;
   }
@@ -628,7 +642,7 @@
   background: var(--forest);
   color: #fff;
 }
-.ticket header span:first-child {
+.ticket header > div:first-child > span {
   font-size: 14px;
   color: #d5f0e4;
 }
@@ -822,6 +836,7 @@
   .gatekeeper {
     grid-template-columns: minmax(0, 1fr);
     max-width: 560px;
+    padding-top: 24px;
   }
 }
 
@@ -896,6 +911,24 @@
   gap: 20px;
   align-items: start;
 }
+@media (max-width: 640px) {
+  .desk-head {
+    flex-wrap: nowrap;
+  }
+  .desk-head .btn {
+    width: 44px;
+    padding: 0;
+  }
+  .desk-head .btn span,
+  .desk-head .btn svg:last-child {
+    display: none;
+  }
+}
+@media (min-width: 641px) {
+  .desk-head .btn svg:first-child {
+    display: none;
+  }
+}
 @media (max-width: 960px) {
   .desk {
     grid-template-columns: minmax(0, 1fr);
@@ -932,6 +965,10 @@
 .verdict.lost,
 .verdict.wait {
   background: #3d4a5e;
+}
+/* The live region has to exist before it has anything to say. */
+.verifier > div:empty {
+  margin-top: -16px;
 }
 .checks li {
   display: flex;
@@ -1109,6 +1146,7 @@ details[open] summary::before {
 }
 .gate-top span {
   color: var(--text-2);
+  font-size: clamp(13px, 1.7vmin, 24px);
 }
 .gate-count {
   display: flex;
@@ -1194,7 +1232,40 @@ details[open] summary::before {
 }
 @media (orientation: portrait) {
   .gate {
-    grid-template: auto minmax(0, 1.25fr) minmax(0, 1fr) / minmax(0, 1fr);
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  }
+}
+/* An upright screen is read from as far away as a wide one, but vmin is its width. */
+@media (orientation: portrait) and (min-width: 641px) {
+  .gate-top h1 {
+    font-size: 3.6vmin;
+  }
+  .gate-top span {
+    font-size: 2.2vmin;
+  }
+  .gate-count strong {
+    font-size: 54vmin;
+  }
+  .gate-count h2 {
+    font-size: 8vmin;
+  }
+  .gate-count p {
+    font-size: 4vmin;
+  }
+  .gate-code .qr {
+    width: 42vmin;
+  }
+  .gate-code h2 {
+    font-size: 5vmin;
+  }
+  .gate-code p {
+    font-size: 3.2vmin;
+  }
+  .gate-code b {
+    font-size: 10.5vmin;
+  }
+  .gate-code small {
+    font-size: 2.4vmin;
   }
 }
 @media (max-width: 640px) {

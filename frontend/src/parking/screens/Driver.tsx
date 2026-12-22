@@ -46,26 +46,16 @@ function directions(b: Bay, simulated: boolean) {
     : "Find it on the camera map.";
 }
 
+/** Without a trained model the service only repeats the current count, which the sign shows. */
 function Forecast({ s }: { s: Snapshot }) {
-  if (!s.forecast) return null;
+  if (!s.forecast || !s.forecastModel || !s.fresh) return null;
   return (
     <section className="card forecast">
-      <h2>Later today</h2>
-      <dl>
-        {s.forecast.map((n, i) => (
-          <div key={i}>
-            <dt>In {[15, 30, 60][i]} min</dt>
-            <dd>
-              <b className="num">{n}</b> free
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <small>
-        {s.forecastModel
-          ? `The 60-minute figure is predicted by a demand model trained for ${s.forecastModel}. The earlier ones repeat the current count.`
-          : "An estimate that repeats the current count, not a trained prediction."}
-      </small>
+      <h2>In an hour</h2>
+      <p>
+        About <b className="num">{s.forecast[2]}</b> spaces free
+      </p>
+      <small>Predicted by a demand model trained for {s.forecastModel}.</small>
     </section>
   );
 }
@@ -131,7 +121,7 @@ function Parking({
         ) : (
           <section className="card dock" aria-live="off">
             <div className="dock-info">
-              <strong className="bayid">
+              <strong className={sel ? "bayid" : "none"}>
                 {sel || (s.fresh ? "Full" : "Offline")}
               </strong>
               <div>
@@ -171,10 +161,12 @@ function Parking({
                 className="btn-lg btn-block"
                 disabled={!sel || !s.fresh}
                 onClick={async () => {
-                  if (await act("reserve", sel)) {
-                    toast(`${sel} is reserved for ${s.minutes} minutes.`);
-                    window.scrollTo({ top: 0 });
-                  }
+                  if (!(await act("reserve", sel))) return;
+                  window.scrollTo({ top: 0 });
+                  // The pass itself is the confirmation, so read that out.
+                  document
+                    .querySelector<HTMLElement>(".ticket")
+                    ?.focus({ preventScroll: true });
                 }}
               >
                 Reserve {sel ? `${sel} for ${s.minutes} min` : "a space"}

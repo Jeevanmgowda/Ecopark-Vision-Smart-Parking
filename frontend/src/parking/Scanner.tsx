@@ -13,6 +13,8 @@ export default function Scanner({
   const [fail, error] = useState("");
   const [open, toggle] = useState(false);
   const [busy, wait] = useState(false);
+  // Without a camera there is nothing to aim, so only the photo option stays.
+  const [blind, noCamera] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -85,6 +87,7 @@ export default function Scanner({
         })
         .catch((e: DOMException) => {
           if (ended) return;
+          noCamera(true);
           error(
             e.name === "NotAllowedError"
               ? "Camera access is blocked. Allow it in the browser’s site settings, or use a photo or the code below."
@@ -93,8 +96,10 @@ export default function Scanner({
                 : "The camera could not start. Close other apps that use it, or use a photo or the code below.",
           );
         });
-    else
+    else {
+      noCamera(true);
       error("This browser cannot open the camera here. Use a photo or the code below.");
+    }
     const timer = setInterval(() => {
       const v = video.current;
       if (v?.videoWidth)
@@ -113,14 +118,18 @@ export default function Scanner({
     <div className="stack scanner">
       {open && (
         <div className="stack tight">
-          <div className="viewfinder">
-            <video muted playsInline autoPlay ref={video} aria-label="Camera view" />
-            <span aria-hidden="true" />
-          </div>
-          <p className="muted">
-            Hold the {staff ? "driver’s QR" : "entrance QR"} inside the frame.
-            It is read automatically.
-          </p>
+          {!blind && (
+            <>
+              <div className="viewfinder">
+                <video muted playsInline autoPlay ref={video} aria-label="Camera view" />
+                <span aria-hidden="true" />
+              </div>
+              <p className="muted">
+                Hold the {staff ? "driver’s QR" : "entrance QR"} inside the
+                frame. It is read automatically.
+              </p>
+            </>
+          )}
           <label className="field">
             Use a photo instead
             <input
@@ -134,12 +143,18 @@ export default function Scanner({
           </label>
         </div>
       )}
+      {fail && (
+        <p className="notice bad" role="alert">
+          {fail}
+        </p>
+      )}
       <Button
         variant={open ? "ghost" : staff ? "primary" : "soft"}
         className={"btn-block" + (staff ? " btn-lg" : "")}
         busy={busy}
         onClick={() => {
           error("");
+          noCamera(false);
           toggle(!open);
         }}
       >
@@ -152,11 +167,6 @@ export default function Scanner({
               ? "Scan driver pass"
               : "Scan entrance QR"}
       </Button>
-      {fail && (
-        <p className="notice bad" role="alert">
-          {fail}
-        </p>
-      )}
       <form
         className="stack tight"
         onSubmit={(e) => {
