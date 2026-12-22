@@ -1,13 +1,18 @@
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import {
   Camera,
+  CloudOff,
   Download,
+  Play,
   Film,
   Images,
   Scan,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
+import { EmptyState, Metric, Metrics, Skeleton } from "../ui/Bits";
+import { Button } from "../ui/Button";
+import { toast } from "../ui/messages";
 import "./library.css";
 const Capture = lazy(() => import("./Capture"));
 type Clip = {
@@ -84,10 +89,15 @@ export async function publish(data: object) {
     );
 }
 function Loading({ error }: { error?: boolean }) {
-  return (
-    <p role="status">
-      {error ? "Media unavailable. Reload to try again." : "Loading dataset…"}
-    </p>
+  return error ? (
+    <EmptyState icon={CloudOff} title="This media is not available">
+      <p>Check the connection, then reload the page.</p>
+    </EmptyState>
+  ) : (
+    <div role="status">
+      <span className="sr-only">Loading…</span>
+      <Skeleton height={280} />
+    </div>
   );
 }
 function Player({ clip, share }: { clip: Clip; share?: (v: object) => void }) {
@@ -112,13 +122,13 @@ function Player({ clip, share }: { clip: Clip; share?: (v: object) => void }) {
   const correct = pred?.filter((v, j) => v === truth[j]).length ?? 0;
   return (
     <div className="stack">
-      <div className="between wrap">
+      <div className="section-head">
         <h2>
           {clip.lot} {clip.weather} {clip.day}
         </h2>
-        <small>
-          {label[clip.role]} · {(clip.step * clip.photos).toFixed(1)} s
-        </small>
+        <span className="badge">
+          {label[clip.role]}, {(clip.step * clip.photos).toFixed(1)} s
+        </span>
       </div>
       <div className="movie">
         <video
@@ -141,7 +151,7 @@ function Player({ clip, share }: { clip: Clip; share?: (v: object) => void }) {
           <svg viewBox="0 0 1280 720" aria-hidden="true">
             {d.polys.map((poly, n) => {
               const color =
-                row[n] == null ? "#d1d5db" : row[n] ? "#ff7867" : "#35ffc1";
+                row[n] == null ? "#d1d5db" : row[n] ? "#ff5a4f" : "#2dff9a";
               return (
                 <polygon
                   key={n}
@@ -157,7 +167,7 @@ function Player({ clip, share }: { clip: Clip; share?: (v: object) => void }) {
         )}
       </div>
       {failed && (
-        <p role="alert">
+        <p className="notice bad" role="alert">
           This browser could not play the video. Download the MP4 below.
         </p>
       )}
@@ -167,31 +177,34 @@ function Player({ clip, share }: { clip: Clip; share?: (v: object) => void }) {
         <>
           <div className="between wrap">
             <div className="row">
-              <button
-                className="soft"
+              <Button
+                variant="ghost"
+                className="btn-icon"
                 aria-label="Previous frame"
                 disabled={!i}
                 onClick={() => jump(i - 1)}
               >
                 <ChevronLeft />
-              </button>
-              <span>
-                {i + 1} / {clip.photos}
+              </Button>
+              <span className="count">
+                Frame {i + 1} of {clip.photos}
               </span>
-              <button
-                className="soft"
+              <Button
+                variant="ghost"
+                className="btn-icon"
                 aria-label="Next frame"
                 disabled={i === clip.photos - 1}
                 onClick={() => jump(i + 1)}
               >
                 <ChevronRight />
-              </button>
+              </Button>
             </div>
             {d.timestamps[i] && (
               <strong>{d.timestamps[i].slice(11).replaceAll("_", ":")}</strong>
             )}
             {!!row.length && (
               <select
+                className="select"
                 aria-label="Overlay"
                 value={pred ? mode : mode === "Off" ? "Off" : "Labels"}
                 onChange={(e) => set(e.target.value)}
@@ -203,26 +216,14 @@ function Player({ clip, share }: { clip: Clip; share?: (v: object) => void }) {
             )}
           </div>
           {row.length > 0 && (
-            <div className="tiles">
-              {[
-                ["Free", row.filter((x) => x === 0).length],
-                ["Occupied", row.filter((x) => x === 1).length],
-                ["Total bays", row.length],
-                ...(pred && known
-                  ? [
-                      [
-                        "Frame accuracy",
-                        Math.round((100 * correct) / known) + "%",
-                      ],
-                    ]
-                  : []),
-              ].map(([k, n]) => (
-                <div className="panel" key={k}>
-                  <small>{k}</small>
-                  <h2>{n}</h2>
-                </div>
-              ))}
-            </div>
+            <Metrics>
+              <Metric label="Available" tone="free" value={row.filter((x) => x === 0).length} />
+              <Metric label="Occupied" tone="occupied" value={row.filter((x) => x === 1).length} />
+              <Metric label="Total" value={row.length} />
+              {pred && known > 0 && (
+                <Metric label="Correct in this frame" value={Math.round((100 * correct) / known) + "%"} />
+              )}
+            </Metrics>
           )}
           <small>
             {pred
@@ -231,28 +232,28 @@ function Player({ clip, share }: { clip: Clip; share?: (v: object) => void }) {
                 ? "Recorded occupancy labels. "
                 : "Video only. "}
             {!!row.length &&
-              "Green indicates free, coral indicates occupied and gray indicates unknown."}
+              "Green is available, red is occupied and grey is unknown."}
           </small>
           {share && !!row.length && (
             <div className="row wrap">
-              <button
+              <Button
                 onClick={() => share({ id: clip.id, frame: i, playing: true })}
               >
-                Play on all dashboards
-              </button>
-              <button
-                className="soft"
+                <Play /> Play on all dashboards
+              </Button>
+              <Button
+                variant="ghost"
                 onClick={() => share({ id: clip.id, frame: i, playing: false })}
               >
                 Share this frame
-              </button>
+              </Button>
             </div>
           )}
           <div className="row wrap">
-            <a className="button soft" download href={src + ".mp4"}>
+            <a className="btn btn-ghost" download href={src + ".mp4"}>
               <Download size={16} /> MP4
             </a>
-            <a className="button soft" download href={src + ".json"}>
+            <a className="btn btn-ghost" download href={src + ".json"}>
               Annotations JSON
             </a>
           </div>
@@ -269,12 +270,12 @@ function Recordings({ share }: { share?: (v: object) => void }) {
   const clip = clips[n];
   return (
     <div className="stack">
-      <label>
-        Recording · {clips.length} clips
-        <select value={n} onChange={(e) => select(+e.target.value)}>
+      <label className="field">
+        Recording ({clips.length} clips)
+        <select className="select" value={n} onChange={(e) => select(+e.target.value)}>
           {clips.map((c, i) => (
             <option key={c.id} value={i}>
-              {label[c.role]} · {c.lot} {c.weather} {c.day}
+              {c.lot} {c.weather} {c.day} ({label[c.role]})
             </option>
           ))}
         </select>
@@ -318,10 +319,11 @@ function Gallery({ kind }: { kind: string }) {
   }
   return (
     <div className="stack">
-      <label>
+      <label className="field">
         {groups.reduce((n, g) => n + g.count, 0).toLocaleString("en-US")}{" "}
         {photo ? "PKLot photographs" : "parking-space crops"}
         <select
+                className="select"
           value={index}
           onChange={(e) => {
             choose(+e.target.value);
@@ -330,37 +332,38 @@ function Gallery({ kind }: { kind: string }) {
         >
           {groups.map((g, i) => (
             <option key={i} value={i}>
-              {g.name} · {label[g.split] || g.split} · {g.count}
+              {g.name}, {(label[g.split] || g.split).toLowerCase()} ({g.count})
             </option>
           ))}
         </select>
       </label>
-      <div className="between wrap">
-        <button
-          className="soft"
+      <div className="pager">
+        <Button
+          variant="ghost"
           disabled={!page}
           onClick={() => move(page - 1)}
         >
-          Previous
-        </button>
+          <ChevronLeft /> Previous
+        </Button>
         <select
+                className="select"
           aria-label="Page"
           value={page}
           onChange={(e) => move(+e.target.value)}
         >
           {group.pages.map((_, i) => (
             <option key={i} value={i}>
-              Page {i + 1} / {group.pages.length}
+              Page {i + 1} of {group.pages.length}
             </option>
           ))}
         </select>
-        <button
-          className="soft"
+        <Button
+          variant="ghost"
           disabled={page === group.pages.length - 1}
           onClick={() => move(page + 1)}
         >
-          Next
-        </button>
+          Next <ChevronRight />
+        </Button>
       </div>
       {rows && item ? (
         <>
@@ -373,7 +376,7 @@ function Gallery({ kind }: { kind: string }) {
             />
             <div className="stack">
               <small>
-                {group.name} · {page * group.pageSize + pos + 1} / {group.count}
+                {group.name}, {page * group.pageSize + pos + 1} of {group.count}
               </small>
               <strong>
                 {photo
@@ -381,7 +384,7 @@ function Gallery({ kind }: { kind: string }) {
                   : "Sample #" + item[0]}
               </strong>
               <p>
-                {item[2]} ·{" "}
+                {item[2]}.{" "}
                 {photo
                   ? item[3]
                     ? item[4] + " free, " + item[1] + " occupied of " + item[3]
@@ -392,15 +395,15 @@ function Gallery({ kind }: { kind: string }) {
               </p>
               <small>
                 {photo
-                  ? "PKLot camera view · 448 × 252"
+                  ? "PKLot camera view, 448 × 252"
                   : group.split === "excluded"
                     ? "Excluded from the final camera model."
-                    : label[group.split] + " split · 64 × 64"}
+                    : label[group.split] + " set, 64 × 64"}
               </small>
-              <a href={src} download>
+              <a className="link" href={src} download>
                 Download image sheet
               </a>
-              <a href={"/replays/" + name + ".json"} download>
+              <a className="link" href={"/replays/" + name + ".json"} download>
                 Download labels
               </a>
             </div>
@@ -431,73 +434,76 @@ export default function Library({
   manage?: boolean;
   source?: Source;
 }) {
-  const [tab, choose] = useState("Recordings"),
-    [msg, set] = useState("");
+  const [tab, choose] = useState("Recordings");
   const share = async (data: object) => {
     try {
       await publish(data);
-      set("Source updated. All dashboards will refresh automatically.");
+      toast("Source updated. Every dashboard follows it now.");
     } catch (e) {
-      set((e as Error).message);
+      toast((e as Error).message, true);
     }
   };
+  const tabs = [
+    ["Recordings", Film],
+    ["Photos", Images],
+    ["Training data", Scan],
+    ...(manage ? [["My camera", Camera] as const] : []),
+  ] as const;
   return (
-    <section className="panel stack library">
-      <div className="between wrap">
-        <h2>
-          <Film />
-          Camera library
-        </h2>
-        {!manage && <a href="/">All dashboards</a>}
-      </div>
+    <div className="stack library">
+      {!manage && (
+        <div>
+          <h1>Recordings and datasets</h1>
+          <p className="lede">
+            The footage and photos used to build and test the detector.
+          </p>
+        </div>
+      )}
       {manage && (
-        <div className="between wrap notice">
-          <span>Shared source · {source?.title || "Traffic simulator"}</span>
+        <div className="notice info">
+          <span className="grow">
+            Every dashboard follows: <b>{source?.title || "Traffic simulator"}</b>
+          </span>
           {source && (
-            <button
-              className="soft"
+            <Button
+              variant="ghost"
               onClick={() => {
                 choose("Recordings");
-                void share({ id: "demo" });
+                return share({ id: "demo" });
               }}
             >
-              Restore simulator
-            </button>
+              Restore the simulator
+            </Button>
           )}
         </div>
       )}
-      <div className="row wrap">
-        {(
-          [
-            ["Recordings", Film],
-            ["Photos", Images],
-            ["Training data", Scan],
-            ...(manage ? [["My camera", Camera] as const] : []),
-          ] as const
-        ).map(([name, Icon]) => (
-          <button
-            key={String(name)}
-            className={tab === name ? "" : "soft"}
-            onClick={() => {
-              choose(String(name));
-              set("");
-            }}
-          >
-            <Icon size={17} />
-            {String(name)}
-          </button>
-        ))}
+      <div className="scroll-x">
+        <div className="seg-group" role="group" aria-label="Collection">
+          {tabs.map(([name, Icon]) => (
+            <button
+              key={name}
+              type="button"
+              className={"seg" + (tab === name ? " active" : "")}
+              aria-pressed={tab === name}
+              onClick={() => choose(name)}
+            >
+              <Icon aria-hidden="true" />
+              {name}
+            </button>
+          ))}
+        </div>
       </div>
-      {msg && <p role="status">{msg}</p>}
-      {tab === "Recordings" ? (
-        <Recordings share={manage ? share : undefined} />
-      ) : tab === "My camera" ? (
-        <Suspense fallback={<Loading />}>
-          <Capture />
-        </Suspense>
-      ) : (
-        <Gallery key={tab} kind={tab === "Photos" ? "photo" : "crop"} />
-      )}
-    </section>
+      <section className="card">
+        {tab === "Recordings" ? (
+          <Recordings share={manage ? share : undefined} />
+        ) : tab === "My camera" ? (
+          <Suspense fallback={<Loading />}>
+            <Capture />
+          </Suspense>
+        ) : (
+          <Gallery key={tab} kind={tab === "Photos" ? "photo" : "crop"} />
+        )}
+      </section>
+    </div>
   );
 }

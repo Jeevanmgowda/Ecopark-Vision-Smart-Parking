@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Check } from 'lucide-react'
 import { HBars } from '../components/Charts'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { dt, MODEL_NAMES, pct1 } from '../lib/format'
 import { useLive } from '../lib/live'
 import { supabase } from '../lib/supabase'
+import { Button } from '../ui/Button'
+import { toast } from '../ui/messages'
 
 export default function Models() {
   const { member } = useAuth()
@@ -12,7 +15,6 @@ export default function Models() {
   const [runs, setRuns] = useState<{ id: number; created_at: string; report: any; is_active?: boolean; artifacts?: Record<string, string> }[]>([])
   const [sel, setSel] = useState(0)
   const [local, setLocal] = useState<any>(null)
-  const [busyAct, setBusyAct] = useState(false)
   const owner = member?.role === 'owner'
 
   const load = useCallback(async () => {
@@ -21,6 +23,10 @@ export default function Models() {
     if (!data?.length) setLocal(await api('/api/metrics').catch(() => null))
   }, [])
   useEffect(() => { load() }, [load])
+
+  const run = async (work: () => Promise<unknown>, done: string) => {
+    try { await work(); toast(done) } catch (e) { toast((e as Error).message, true) }
+  }
 
   const training = state?.training
   const was = useRef(false)
@@ -37,40 +43,36 @@ export default function Models() {
   const rows = (o: Record<string, number> = {}) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value }))
 
   return (
-    <section className="page">
-      <div className="card">
-        <div className="card-head">
-          <h2>Test results {m?.dataset && <span className="muted">· {m.dataset.total.toLocaleString()} images · held-out: {m.dataset.test_groups.join(', ')}</span>}</h2>
-          <div className="row nomb">
-            {runs.length > 1 && <select value={sel} onChange={e => setSel(+e.target.value)} aria-label="Training run" style={{ width: 'auto' }}>
+    <div className="stack">
+      <div className="card stack">
+        <div className="section-head">
+          <div><h2>Test results</h2>{m?.dataset && <p>{m.dataset.total.toLocaleString()} images, tested on held-out {m.dataset.test_groups.join(', ')}</p>}</div>
+          <div className="row wrap">
+            {runs.length > 1 && <select className="select" value={sel} onChange={e => setSel(+e.target.value)} aria-label="Training run" style={{ width: 'auto' }}>
               {runs.map((r, i) => <option key={r.id} value={i}>{dt(r.created_at)}{r.is_active ? ' (Active)' : ''}</option>)}</select>}
-            {curRun?.is_active && <span className="live-pill ok"><i className="dot" />Active</span>}
+            {curRun?.is_active && <span className="badge free"><Check aria-hidden="true" />Active</span>}
             {owner && curRun && !curRun.is_active && (
-              <button className="btn btn-ghost" disabled={busyAct} onClick={async () => {
-                setBusyAct(true)
-                try { await api(`/api/models/${curRun.id}/activate`, { method: 'POST', body: {} }); await load() }
-                finally { setBusyAct(false) }
-              }}>{busyAct ? 'Activating…' : 'Activate'}</button>
+              <Button variant="ghost" onClick={() => run(async () => { await api(`/api/models/${curRun.id}/activate`, { method: 'POST', body: {} }); await load() }, 'Model activated.')}>Activate</Button>
             )}
-            {owner && <button className="btn btn-ghost" onClick={async () => { await api('/api/reload_models', { body: {} }); load() }}>Reload</button>}
-            {owner && <button className="btn" disabled={training?.running} onClick={() => api('/api/retrain', { body: {} })}>Retrain</button>}
+            {owner && <Button variant="ghost" onClick={() => run(async () => { await api('/api/reload_models', { body: {} }); await load() }, 'Models reloaded.')}>Reload</Button>}
+            {owner && <Button disabled={training?.running} onClick={() => run(() => api('/api/retrain', { body: {} }), 'Training started.')}>{training?.running ? 'Training…' : 'Retrain'}</Button>}
           </div>
         </div>
-        <div className="table-wrap"><table className="tbl">
+        <div className="table-wrap" tabIndex={0}><table className="tbl">
           {m?.models ? <>
-            <thead><tr><th>Model</th><th className="num">Accuracy</th><th className="num">Precision</th><th className="num">Recall</th><th className="num">F1</th><th className="num">Latency / bay</th></tr></thead>
+            <thead><tr><th>Model</th><th className="right">Accuracy</th><th className="right">Precision</th><th className="right">Recall</th><th className="right">F1</th><th className="right">Latency / bay</th></tr></thead>
             <tbody>{order.map(k => { const r = m.models[k]; return (
-              <tr key={k} className={k === best ? 'best' : ''}><td>{MODEL_NAMES[k]}</td><td className="num">{pct1(r.accuracy)}</td>
-                <td className="num">{pct1(r.precision)}</td><td className="num">{pct1(r.recall)}</td><td className="num">{r.f1.toFixed(3)}</td>
-                <td className="num">{r.ms_per_slot != null ? r.ms_per_slot.toFixed(2) + ' ms' : '—'}</td></tr>) })}</tbody>
+              <tr key={k}><th scope="row" className="nowrap">{MODEL_NAMES[k]} {k === best && <span className="badge free">Best</span>}</th><td className="right">{pct1(r.accuracy)}</td>
+                <td className="right">{pct1(r.precision)}</td><td className="right">{pct1(r.recall)}</td><td className="right">{r.f1.toFixed(3)}</td>
+                <td className="right">{r.ms_per_slot != null ? r.ms_per_slot.toFixed(2) + ' ms' : '–'}</td></tr>) })}</tbody>
           </> : <tbody><tr><td className="muted">No trained models</td></tr></tbody>}
         </table></div>
-        {training && <pre className="log">{training.log.slice(-12).join('\n')}</pre>}
+        {training && <pre className="console-log" tabIndex={0} aria-label="Training log">{training.log.slice(-12).join('\n')}</pre>}
       </div>
-      <div className="grid g-2">
-        <div className="card"><div className="card-head"><h2>By site / camera</h2></div><HBars rows={rows(pick?.per_group)} fmt={pct1} max={1} /></div>
-        <div className="card"><div className="card-head"><h2>By weather / light</h2></div><HBars rows={rows(pick?.per_weather)} fmt={pct1} max={1} /></div>
+      <div className="cols">
+        <div className="card stack"><div className="section-head"><h2>By site / camera</h2></div><HBars rows={rows(pick?.per_group)} fmt={pct1} max={1} /></div>
+        <div className="card stack"><div className="section-head"><h2>By weather / light</h2></div><HBars rows={rows(pick?.per_weather)} fmt={pct1} max={1} /></div>
       </div>
-    </section>
+    </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react'
 
 /* Dependency-free SVG charts with a crosshair tooltip. */
 
@@ -26,6 +26,18 @@ function useWidth() {
   return [ref, w] as const
 }
 
+/** A finger leaves no hover state behind, so scrolling or tapping elsewhere closes the tooltip. */
+function useDismiss(ref: RefObject<HTMLDivElement | null>, open: boolean, close: () => void) {
+  const last = useRef(close)
+  useEffect(() => { last.current = close })
+  useEffect(() => {
+    if (!open) return
+    const out = (e: Event) => { if (e.type === 'scroll' || !ref.current?.contains(e.target as Node)) last.current() }
+    addEventListener('pointerdown', out); addEventListener('scroll', out, true)
+    return () => { removeEventListener('pointerdown', out); removeEventListener('scroll', out, true) }
+  }, [ref, open])
+}
+
 export function Tip({ x, y, children }: { x: number; y: number; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x + 14, top: y + 14 })
@@ -46,6 +58,7 @@ export function LineChart({ series, yMin, yMax, yFmt = String, xFmt = (v: number
 }) {
   const [ref, W] = useWidth()
   const [hover, setHover] = useState<{ px: number; cx: number; cy: number } | null>(null)
+  useDismiss(ref, !!hover, () => setHover(null))
   const live = series.filter(s => s.points.length)
   if (!live.length) return <div ref={ref} className="chart" style={{ height }}><div className="empty">{empty}</div></div>
   const H = height, m = { l: 50, r: 14, t: 10, b: 26 }
@@ -57,6 +70,10 @@ export function LineChart({ series, yMin, yMax, yFmt = String, xFmt = (v: number
   const X = (v: number) => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r)
   const Y = (v: number) => H - m.b - (v - y0) / (y1 - y0) * (H - m.t - m.b)
   const nx = Math.max(2, Math.floor((W - m.l - m.r) / 110))
+  const at = (e: PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width
+    if (px >= m.l && px <= W - m.r) setHover({ px, cx: e.clientX, cy: e.clientY })
+  }
   let tip: ReactNode = null, dots: ReactNode = null
   if (hover) {
     const xv = x0 + (hover.px - m.l) / (W - m.l - m.r) * (x1 - x0)
@@ -67,15 +84,14 @@ export function LineChart({ series, yMin, yMax, yFmt = String, xFmt = (v: number
       if (i === 0 && best[2]) title = best[2]
       return { s, best }
     })
-    dots = near.map(({ s, best }) => <circle key={s.name} cx={X(best[0])} cy={Y(best[1])} r={4} fill={s.color} stroke="#fff" strokeWidth={2} />)
+    dots = near.map(({ s, best }) => <circle key={s.name} cx={X(best[0])} cy={Y(best[1])} r={4} fill={s.color} stroke="var(--surface)" strokeWidth={2} />)
     tip = <Tip x={hover.cx} y={hover.cy}><div className="t-title">{title}</div>
       {near.map(({ s, best }) => <div className="t-row" key={s.name}><span><i style={{ background: s.color }} />{s.name}</span><b>{yFmt(best[1])}</b></div>)}</Tip>
   }
   return (
     <div ref={ref} className="chart" style={{ height }}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}
-        onMouseMove={e => { const r = e.currentTarget.getBoundingClientRect(); const px = (e.clientX - r.left) * W / r.width; if (px >= m.l) setHover({ px, cx: e.clientX, cy: e.clientY }) }}
-        onMouseLeave={() => setHover(null)}>
+        onPointerDown={at} onPointerMove={at} onPointerLeave={e => { if (e.pointerType === 'mouse') setHover(null) }}>
         <g className="grid">{niceTicks(y0, y1, 5).map(t => <line key={t} x1={m.l} x2={W - m.r} y1={Y(t)} y2={Y(t)} />)}</g>
         <g className="axis">
           {niceTicks(y0, y1, 5).map(t => <text key={t} x={m.l - 8} y={Y(t) + 4} textAnchor="end">{yFmt(t)}</text>)}
@@ -88,7 +104,7 @@ export function LineChart({ series, yMin, yMax, yFmt = String, xFmt = (v: number
           const last = s.points[s.points.length - 1]
           return <g key={s.name}>
             <path d={d} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={s.dash ? '5 4' : undefined} />
-            <circle cx={X(last[0])} cy={Y(last[1])} r={4} fill={s.color} stroke="#fff" strokeWidth={2} />
+            <circle cx={X(last[0])} cy={Y(last[1])} r={4} fill={s.color} stroke="var(--surface)" strokeWidth={2} />
           </g>
         })}
         {hover && <line className="crosshair" x1={hover.px} x2={hover.px} y1={m.t} y2={H - m.b} />}
@@ -104,6 +120,7 @@ export function BarChart({ data, fmt = String, color = 'var(--series-1)', height
 }) {
   const [ref, W] = useWidth()
   const [hover, setHover] = useState<{ i: number; cx: number; cy: number } | null>(null)
+  useDismiss(ref, !!hover, () => setHover(null))
   if (!data.length) return <div ref={ref} className="chart" style={{ height }}><div className="empty">{empty}</div></div>
   const H = height, m = { l: 50, r: 10, t: 10, b: 26 }
   const max = (Math.max(...data.map(d => d.value)) || 1) * 1.1
@@ -113,13 +130,13 @@ export function BarChart({ data, fmt = String, color = 'var(--series-1)', height
   const every = Math.ceil(data.length / Math.max(1, Math.floor((W - m.l) / 70)))
   return (
     <div ref={ref} className="chart" style={{ height }}>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} onPointerLeave={e => { if (e.pointerType === 'mouse') setHover(null) }}>
         <g className="grid">{ticks.map(t => <line key={t} x1={m.l} x2={W - m.r} y1={Y(t)} y2={Y(t)} />)}</g>
         <g className="axis">{ticks.map(t => <text key={t} x={m.l - 8} y={Y(t) + 4} textAnchor="end">{fmt(t)}</text>)}
           {data.map((d, i) => i % every === 0 && <text key={i} x={m.l + bw * (i + .5)} y={H - 6} textAnchor="middle">{d.label}</text>)}</g>
         {data.map((d, i) => {
           const h = Math.max(0, H - m.b - Y(d.value)), w = Math.min(36, bw - 4), r = Math.min(4, h, w / 2), x = m.l + bw * i + (bw - w) / 2
-          return <g key={i} onMouseMove={e => setHover({ i, cx: e.clientX, cy: e.clientY })}>
+          return <g key={i} onPointerDown={e => setHover({ i, cx: e.clientX, cy: e.clientY })} onPointerMove={e => setHover({ i, cx: e.clientX, cy: e.clientY })}>
             <rect x={m.l + bw * i} y={m.t} width={bw} height={H - m.t - m.b} fill="transparent" />
             <path d={`M${x},${H - m.b} v${r - h} q0,${-r} ${r},${-r} h${w - 2 * r} q${r},0 ${r},${r} v${h - r} z`} fill={color} opacity={hover && hover.i !== i ? .55 : 1} />
           </g>

@@ -1,3 +1,4 @@
+import { Button } from "../ui/Button";
 import { useCallback, useEffect, useState } from "react";
 
 type Score = {
@@ -56,15 +57,16 @@ export default function Train() {
     const timer = setInterval(load, 2000);
     return () => clearInterval(timer);
   }, [s?.running, load]);
-  if (!s?.available) return err ? <p role="alert">{err}</p> : null;
+  if (!s?.available) return err ? <p className="notice bad" role="alert">{err}</p> : null;
   const folder = pick || s.folders[0] || "";
   const r = s.report;
   return (
-    <section className="panel stack">
+    <section className="card stack">
       <h2>Train on your own data</h2>
       {s.folders.length ? (
         <div className="row wrap">
           <select
+            className="select grow"
             aria-label="Training folder"
             value={folder}
             disabled={s.running}
@@ -74,8 +76,8 @@ export default function Train() {
               <option key={x}>{x}</option>
             ))}
           </select>
-          <button
-            disabled={s.running}
+          <Button
+            busy={s.running}
             onClick={async () => {
               msg("");
               try {
@@ -87,7 +89,7 @@ export default function Train() {
             }}
           >
             {s.running ? "Training…" : "Train"}
-          </button>
+          </Button>
         </div>
       ) : (
         <p>
@@ -95,34 +97,34 @@ export default function Train() {
           <code>training_data</code>, then reload this page.
         </p>
       )}
-      {err && <p role="alert">{err}</p>}
+      {err && <p className="notice bad" role="alert">{err}</p>}
       {r && (
         <>
-          <p role="status">
+          <p className="notice info" role="status">
             {r.installed
               ? `Installed the new model for ${s.name}. Reconnect the camera to use it.`
               : `Kept the current model for ${s.name}: the new one was not better.`}
             {!r.tested_on_unseen_days &&
               " Tested on under three days of data, so treat these scores as a rough guide."}
           </p>
-          <table>
+          <table className="tbl">
             <thead>
               <tr>
-                <th>Test bays</th>
-                <th>Current</th>
-                <th>New</th>
+                <th scope="col">Test spaces</th>
+                <th scope="col">Current</th>
+                <th scope="col">New</th>
               </tr>
             </thead>
             <tbody>
               {(
                 [
                   ["Accuracy", "accuracy"],
-                  ["Free shown as taken", "false_occupied_rate"],
-                  ["Taken shown as free", "missed_occupied_rate"],
+                  ["Free, shown as taken", "false_occupied_rate"],
+                  ["Taken, shown as free", "missed_occupied_rate"],
                 ] as const
               ).map(([label, k]) => (
                 <tr key={k}>
-                  <th>{label}</th>
+                  <th scope="row">{label}</th>
                   <td>{percent(r.before[k])}</td>
                   <td>{percent(r.after[k])}</td>
                 </tr>
@@ -131,11 +133,11 @@ export default function Train() {
           </table>
         </>
       )}
-      {s.failed && <p role="alert">{s.log.at(-1) || "Training failed."}</p>}
+      {s.failed && <p className="notice bad" role="alert">{s.log.at(-1) || "Training failed."}</p>}
       {s.log.length > 0 && (
         <details open={s.running}>
           <summary>Training log</summary>
-          <pre style={{ overflowX: "auto" }}>{s.log.join("\n")}</pre>
+          <pre className="trainlog" tabIndex={0}>{s.log.join("\n")}</pre>
         </details>
       )}
     </section>

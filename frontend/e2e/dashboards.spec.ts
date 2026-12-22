@@ -1,0 +1,180 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test, type Browser, type Page } from '@playwright/test'
+
+/* The parking dashboards against the real service and an empty database. */
+
+test.describe.configure({ mode: 'serial' })
+const adminPassword = () => readFileSync(join(process.env.E2E_RUNTIME!, 'local-admin.txt'), 'utf8').trim()
+const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }
+
+async function signIn(page: Page, path: string) {
+  await page.goto(path)
+  await page.getByLabel('Email or admin username').fill('admin')
+  await page.getByLabel('Password', { exact: true }).fill(adminPassword())
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+}
+async function reserve(browser: Browser) {
+  const page = await (await browser.newContext(phone)).newPage()
+  await page.goto('/driver?lot=demo')
+  await page.getByRole('button', { name: /^Reserve [A-D]-/ }).click()
+  await expect(page.getByRole('region', { name: /Parking pass/ })).toBeVisible()
+  return page
+}
+/** Give the scanner a photo of a QR shown on another page. */
+async function scan(page: Page, button: string, qr: Page, selector = '.qr') {
+  await qr.waitForTimeout(400) // let the sheet stop moving
+  const photo = await qr.locator(selector).first().screenshot()
+  await page.getByRole('button', { name: button }).click()
+  await page.locator('#qrfile').setInputFiles({ name: 'qr.png', mimeType: 'image/png', buffer: photo })
+}
+
+test('home leads to four places, and only shows counts from the service', async ({ page }) => {
+  await page.route('**/local/state*', r => r.abort())
+  await page.goto('/')
+  await expect(page.getByText('Connecting to the parking service')).toBeVisible({ timeout: 10_000 })
+  await page.unroute('**/local/state*')
+  await expect(page.getByRole('heading', { name: 'Smarter parking. Less searching.' })).toBeVisible()
+  for (const path of ['/driver', '/admin', '/staff', '/display'])
+    await expect(page.locator(`main a[href^="${path}"]`).first()).toBeVisible()
+})
+
+test('a driver picks a bay on the map, reserves it, and cancels', async ({ browser }) => {
+  const page = await (await browser.newContext(phone)).newPage()
+  await page.goto('/driver?lot=demo')
+  const free = page.getByRole('button', { name: /^[A-D]-\d+, available$/ })
+  await free.last().dispatchEvent('click')
+  const chosen = await page.locator('.dock .bayid').innerText()
+  await expect(page.locator('.dock')).toContainText('Your selection')
+  await page.waitForTimeout(2000) // two refreshes must not change the choice
+  await expect(page.locator('.dock .bayid')).toHaveText(chosen)
+  let sent = 0
+  page.on('request', r => { if (r.url().endsWith('/local/action')) sent++ })
+  await page.getByRole('button', { name: /^Reserve/ }).dblclick()
+  const pass = page.getByRole('region', { name: /Parking pass/ })
+  await expect(pass).toContainText(chosen)
+  expect(sent).toBe(1)
+  await page.getByRole('button', { name: 'Enlarge the pass QR code' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Enlarge the pass QR code' })).toBeFocused()
+  await page.getByRole('button', { name: 'Cancel reservation' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel reservation' }).click()
+  await expect(pass).toBeHidden()
+  await page.getByRole('navigation', { name: 'Driver', exact: true }).getByRole('link', { name: 'My passes' }).click()
+  await expect(page.locator('.history')).toContainText('Cancelled')
+})
+
+test('a failed reservation never looks like a success', async ({ page }) => {
+  await page.goto('/driver?lot=demo')
+  const button = page.getByRole('button', { name: /^Reserve [A-D]-/ })
+  await expect(button).toBeEnabled()
+  await page.route('**/local/action', r => r.abort())
+  await button.click()
+  await expect(page.getByRole('alert')).toContainText('did not answer')
+  await expect(page.getByRole('region', { name: /Parking pass/ })).toHaveCount(0)
+})
+
+test('losing the connection hides availability until it returns', async ({ page }) => {
+  await page.goto('/driver?lot=demo')
+  await expect(page.getByRole('button', { name: /^Reserve [A-D]-/ })).toBeEnabled()
+  await page.route('**/local/state*', r => r.abort())
+  await expect(page.getByText(/Connection lost/)).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByRole('button', { name: /^Reserve/ })).toBeDisabled()
+  await page.unroute('**/local/state*')
+  await expect(page.getByRole('button', { name: /^Reserve [A-D]-/ })).toBeEnabled()
+})
+
+test('signed-out visitors cannot see the dashboards or the gate code', async ({ page }) => {
+  await page.goto('/admin')
+  await expect(page.getByRole('heading', { name: 'Administration' })).toBeVisible()
+  await expect(page.locator('.sidebar')).toHaveCount(0)
+  await page.getByLabel('Email or admin username').fill('admin')
+  await page.getByLabel('Password', { exact: true }).fill('not-the-password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  // The service trusts the computer it runs on, so leave out what it would leave out for anyone else.
+  await page.route('**/local/state*', async r => {
+    const res = await r.fetch()
+    const { code: _, until: __, base: ___, ...rest } = await res.json()
+    await r.fulfill({ response: res, json: rest })
+  })
+  await page.goto('/display?lot=demo')
+  await expect(page.locator('.gate-count strong')).toHaveText(/\d+/)
+  await expect(page.locator('.qr')).toHaveCount(0)
+  await expect(page.getByText('Show your pass to the attendant')).toBeVisible()
+})
+
+test('passes are verified by the attendant and at the gate', async ({ browser }) => {
+  const staff = await (await browser.newContext()).newPage()
+  await signIn(staff, '/staff?lot=demo')
+  await expect(staff.getByRole('heading', { name: 'Verify a pass' })).toBeVisible()
+  const gate = await staff.context().newPage()
+  await gate.goto('/display?lot=demo')
+  await expect(gate.locator('.qr')).toBeVisible()
+
+  await staff.getByLabel('Check-in code').fill('nonsense')
+  await staff.getByRole('button', { name: 'Verify' }).click()
+  await expect(staff.locator('.verdict.bad')).toBeVisible()
+  await scan(staff, 'Scan driver pass', gate)
+  await expect(staff.getByRole('alert')).toContainText('That is the entrance QR')
+
+  const first = await reserve(browser)
+  await scan(staff, 'Scan driver pass', first)
+  await expect(staff.locator('.verdict.good')).toContainText('Valid. Send them to')
+  await expect(first.getByText('You are checked in.')).toBeVisible()
+
+  const second = await reserve(browser)
+  await scan(second, 'Scan entrance QR', gate)
+  await expect(second.getByText('You are checked in.')).toBeVisible()
+})
+
+test('admin sections open by link, and a settings draft survives refreshes', async ({ page }) => {
+  await signIn(page, '/admin?lot=demo')
+  for (const name of ['Simulator', 'Camera', 'Reservations', 'Reports', 'Emissions', 'Settings', 'Overview']) {
+    await page.locator('.sidebar').getByRole('link', { name }).click()
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+  }
+  await page.goto('/admin?lot=demo#Settings')
+  const name = page.getByLabel(/Parking facility name/)
+  await name.fill('Test facility')
+  await page.waitForTimeout(2500)
+  await expect(name).toHaveValue('Test facility')
+  await page.getByRole('button', { name: /^Save/ }).click()
+  await expect(page.getByText('Changes saved.')).toBeVisible()
+  await page.reload()
+  await expect(name).toHaveValue('Test facility')
+})
+
+test('the simulator pauses for every dashboard', async ({ page }) => {
+  await signIn(page, '/admin?lot=demo')
+  await page.goto('/admin?lot=demo#Simulator')
+  await expect(page.locator('canvas').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Pause traffic' }).click()
+  await expect(page.getByText('Paused', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Paused', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Resume traffic' }).click()
+  await expect(page.getByText('Running', { exact: true })).toBeVisible()
+})
+
+test('the theme is applied before the first paint and kept', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Use dark theme' }).click()
+  await page.reload({ waitUntil: 'commit' })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.goto('/driver?lot=demo')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+})
+
+test('no page scrolls sideways', async ({ page }) => {
+  await signIn(page, '/admin?lot=demo')
+  await expect(page.locator('.metrics').first()).toBeVisible()
+  for (const [width, height] of [[320, 568], [768, 1024], [844, 390], [1440, 900]]) {
+    await page.setViewportSize({ width, height })
+    for (const path of ['/', '/driver', '/staff', '/display', '/admin#Overview', '/admin#Reservations', '/admin#Settings', '/?library=1']) {
+      await page.goto(path)
+      await page.locator('main').waitFor()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} at ${width}`).toBeLessThanOrEqual(0)
+    }
+  }
+})

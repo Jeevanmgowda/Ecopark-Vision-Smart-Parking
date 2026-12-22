@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, token } from '../lib/api'
 import { useLive } from '../lib/live'
+import { Button } from '../ui/Button'
+import { Dialog } from '../ui/Dialog'
 
 type BayType = 'standard' | 'accessible' | 'ev' | 'reserved'
 type Slot = { id: string; type: BayType; poly: number[][] }
@@ -11,28 +13,26 @@ export default function BayEditor({ onClose }: { onClose: () => void }) {
   const cv = useRef<HTMLCanvasElement>(null)
   const [img, setImg] = useState<HTMLImageElement | null>(null)
   const [slots, setSlots] = useState<Slot[]>([])
+  const [failed, setFailed] = useState(false)
   const [cur, setCur] = useState<number[][]>([])
   const [entrance, setEntrance] = useState<number[] | null>(null)
   const [mode, setMode] = useState<'bay' | 'entrance'>('bay')
   const [info, setInfo] = useState('Click 4 corners per bay')
 
-  const closeRef = useRef(onClose)
-  closeRef.current = onClose
   useEffect(() => {
     let url = ''
     api<{ slots: Slot[]; entrance: number[] }>(`/api/layout${cameraQuery}`).then(l => {
       setSlots(l.slots.map(s => ({ id: s.id, type: s.type ?? 'standard', poly: s.poly.map(p => [p[0], p[1]]) })))
       setEntrance(l.entrance)
-    })
+    }).catch(e => setInfo((e as Error).message))
     token().then(t => {
       const im = new Image()
       im.onload = () => setImg(im)
-      fetch(`/api/snapshot.jpg${cameraQuery}`, { headers: { Authorization: `Bearer ${t}` } })
+      im.onerror = () => setFailed(true)
+      return fetch(`/api/snapshot.jpg${cameraQuery}`, { headers: { Authorization: `Bearer ${t}` } })
         .then(r => r.blob()).then(b => { url = URL.createObjectURL(b); im.src = url })
-    })
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current() }
-    addEventListener('keydown', esc)
-    return () => { removeEventListener('keydown', esc); if (url) URL.revokeObjectURL(url) }
+    }).catch(() => setFailed(true))
+    return () => { if (url) URL.revokeObjectURL(url) }
   }, [cameraQuery]) // load once per opening; live-state re-renders must not reset the drawing
 
   useEffect(() => {
@@ -41,7 +41,7 @@ export default function BayEditor({ onClose }: { onClose: () => void }) {
     c.width = img.width; c.height = img.height
     const ctx = c.getContext('2d')!
     ctx.drawImage(img, 0, 0)
-    ctx.lineWidth = 2; ctx.font = 'bold 13px system-ui'
+    ctx.lineWidth = 2; ctx.font = '600 15px Overpass, system-ui'
     for (const s of slots) {
       ctx.strokeStyle = '#0aac23'; ctx.fillStyle = 'rgba(10,172,35,.18)'
       ctx.beginPath(); s.poly.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill(); ctx.stroke()
@@ -65,9 +65,11 @@ export default function BayEditor({ onClose }: { onClose: () => void }) {
     if (next.length === 4) { setSlots(s => [...s, { id: 'S' + (s.length + 1), type: 'standard', poly: next }]); setCur([]) } else setCur(next)
   }
   const auto = async () => {
+    try {
     const r = await api<{ slots: Slot[] }>(`/api/hough${cameraQuery}`)
     setInfo(r.slots.length ? `${r.slots.length} bays detected` : 'No bay lines found')
     if (r.slots.length) setSlots(r.slots.map(s => ({ ...s, type: s.type ?? 'standard' })))
+    } catch (err) { setInfo((err as Error).message) }
   }
   const save = async () => {
     try {
@@ -77,26 +79,26 @@ export default function BayEditor({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="edTitle" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="modal-card">
-        <div className="card-head"><h2 id="edTitle">Edit bays</h2><button className="btn btn-ghost" onClick={onClose}>Close</button></div>
+    <Dialog title="Edit bays" kind="wide" close={onClose}>
+      <div className="stack">
         <div className="ed-tools">
-          <button className="btn btn-ghost" onClick={auto}>Auto-detect</button>
-          <button className="btn btn-ghost" onClick={() => { setMode('entrance'); setInfo('Click the entrance') }}>Set entrance</button>
-          <button className="btn btn-ghost" onClick={() => cur.length ? setCur(cur.slice(0, -1)) : setSlots(slots.slice(0, -1))}>Undo</button>
-          <button className="btn btn-ghost" onClick={() => { setSlots([]); setCur([]) }}>Clear</button>
-          <button className="btn" onClick={save}>Save</button>
-          <span className="muted">{info} · {slots.length} bays</span>
+          <Button variant="ghost" onClick={auto}>Auto-detect</Button>
+          <Button variant="ghost" onClick={() => { setMode('entrance'); setInfo('Click the entrance') }}>Set entrance</Button>
+          <Button variant="ghost" onClick={() => cur.length ? setCur(cur.slice(0, -1)) : setSlots(slots.slice(0, -1))}>Undo</Button>
+          <Button variant="ghost" onClick={() => { setSlots([]); setCur([]) }}>Clear</Button>
+          <Button onClick={save}>Save</Button>
+          <span className="muted" role="status">{info}, {slots.length} bays</span>
         </div>
-        <div className="bay-type-list" aria-label="Bay types">
-          {slots.map((s, i) => <label key={s.id + i}>{s.id}<select aria-label={`${s.id} type`} value={s.type}
+        <div className="ed-canvas-wrap">{img ? <canvas ref={cv} onClick={click} aria-label="Camera frame. Click four corners to add a bay." />
+          : <div className="empty-state">{failed ? 'The camera frame could not be loaded. Close this and try again.' : 'Loading frame…'}</div>}</div>
+        {!!slots.length && <div className="bay-type-list" role="group" aria-label="Bay types">
+          {slots.map((s, i) => <label key={s.id + i}>{s.id}<select className="select" aria-label={`${s.id} type`} value={s.type}
             onChange={e => setSlots(all => all.map((b, j) => j === i ? { ...b, type: e.target.value as BayType } : b))}>
             <option value="standard">Standard</option><option value="accessible">Accessible</option>
             <option value="ev">EV charging</option><option value="reserved">Reserved</option>
           </select></label>)}
-        </div>
-        <div className="ed-canvas-wrap">{img ? <canvas ref={cv} onClick={click} /> : <div className="empty tall">Loading frame…</div>}</div>
+        </div>}
       </div>
-    </div>
+    </Dialog>
   )
 }

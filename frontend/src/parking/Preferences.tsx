@@ -1,4 +1,8 @@
 import { useState, useEffect } from "react";
+import { Metric, Metrics, SecretInput } from "../ui/Bits";
+import { Button } from "../ui/Button";
+import { ThemeSwitcher } from "../ui/ThemeSwitcher";
+import { ask, toast } from "../ui/messages";
 import {
   Database,
   KeyRound,
@@ -8,6 +12,7 @@ import {
   LockKeyhole,
   Archive,
   Monitor,
+  Palette,
 } from "lucide-react";
 
 export type Config = {
@@ -52,6 +57,7 @@ export function Password({
   email?: string;
 }) {
   const [msg, set] = useState("");
+  const [bad, fail] = useState(false);
   const [token, code] = useState("");
   const [busy, lock] = useState(false);
   const issue = mode === "issue";
@@ -64,9 +70,11 @@ export function Password({
           const form = e.currentTarget,
             fields = Object.fromEntries(new FormData(form));
           if (!issue && fields.password !== fields.repeat) {
+            fail(true);
             set("The new passwords do not match.");
             return;
           }
+          fail(false);
           set("");
           code("");
           lock(true);
@@ -82,6 +90,7 @@ export function Password({
             else set(r.message);
             form.reset();
           } catch (e) {
+            fail(true);
             set((e as Error).message);
           } finally {
             lock(false);
@@ -95,26 +104,26 @@ export function Password({
                 ? "Administrators use their saved recovery key. Drivers and attendants can request a 10-minute code from an administrator."
                 : "Ask your administrator for a one-time code. It expires in 10 minutes."}
             </p>
-            <label>
+            <label className="field">
               Email or admin username
               <input
+                className="input"
                 required
                 type="text"
                 name="email"
                 autoComplete="username"
               />
             </label>
-            <label>
+            <label className="field">
               Recovery code
-              <input required name="code" autoComplete="one-time-code" />
+              <input className="input" required name="code" autoComplete="one-time-code" />
             </label>
           </>
         ) : (
-          <label>
+          <label className="field">
             {issue ? "Confirm your admin password" : "Current password"}
-            <input
+            <SecretInput
               required
-              type="password"
               autoComplete="current-password"
               name="current"
             />
@@ -122,23 +131,21 @@ export function Password({
         )}
         {!issue && (
           <>
-            <label>
+            <label className="field">
               New password
-              <input
+              <SecretInput
                 required
-                type="password"
                 autoComplete="new-password"
-                placeholder="At least 10 characters"
-                minLength={10}
+                                minLength={10}
                 maxLength={128}
                 name="password"
               />
+              <small>At least 10 characters.</small>
             </label>
-            <label>
+            <label className="field">
               Confirm new password
-              <input
+              <SecretInput
                 required
-                type="password"
                 autoComplete="new-password"
                 name="repeat"
                 minLength={10}
@@ -147,36 +154,38 @@ export function Password({
             </label>
           </>
         )}
-        <button disabled={busy}>
+        <Button type="submit" busy={busy}>
           <KeyRound />
           {issue
             ? "Generate one-time code"
             : mode === "change"
               ? "Change password"
               : "Reset password"}
-        </button>
+        </Button>
       </form>
       {token && (
-        <div className="notice">
-          Give this code privately to {email}. Expires in 10 minutes.
-          <p>
-            <code>{token}</code>
-          </p>
+        <div className="notice good" role="status">
+          <span>
+            Give this code privately to {email}. It expires in 10 minutes.
+          </span>
+          <code className="token">{token}</code>
         </div>
       )}
       {mode === "change" && (
-        <button
-          className="soft"
+        <Button
+          variant="ghost"
           onClick={async () => {
             try {
               set((await request("security", { action: "sessions" })).message);
+              fail(false);
             } catch (e) {
+              fail(true);
               set((e as Error).message);
             }
           }}
         >
           Sign out other devices
-        </button>
+        </Button>
       )}
       {mode === "reset" && location.protocol !== "https:" && (
         <small>
@@ -186,7 +195,10 @@ export function Password({
         </small>
       )}
       {msg && (
-        <p role="status" className="notice">
+        <p
+          role={bad ? "alert" : "status"}
+          className={"notice " + (bad ? "bad" : "good")}
+        >
           {msg}
         </p>
       )}
@@ -196,10 +208,11 @@ export function Password({
 
 function AdminCodes({ invite = false }: { invite?: boolean }) {
   const [msg, set] = useState(""),
+    [bad, fail] = useState(false),
     [busy, lock] = useState(false);
   return (
     <form
-      className="panel stack"
+      className="card stack"
       onSubmit={async (e) => {
         e.preventDefault();
         const form = e.currentTarget,
@@ -211,9 +224,11 @@ function AdminCodes({ invite = false }: { invite?: boolean }) {
             action: invite ? "invite" : "backup",
             ...fields,
           });
+          fail(false);
           set(r.code);
           form.reset();
         } catch (e) {
+          fail(true);
           set((e as Error).message);
         } finally {
           lock(false);
@@ -229,30 +244,28 @@ function AdminCodes({ invite = false }: { invite?: boolean }) {
           : "Save your one-time key somewhere private. A new key or password change invalidates the old key. Use Forgot password with your username or email."}
       </p>
       {invite && (
-        <label>
+        <label className="field">
           New administrator email
-          <input type="email" required name="email" maxLength={120} />
+          <input className="input" type="email" required name="email" maxLength={120} />
         </label>
       )}
-      <label>
+      <label className="field">
         Confirm your password
-        <input
-          type="password"
+        <SecretInput
           required
           name="current"
           autoComplete="current-password"
         />
       </label>
-      <button disabled={busy}>
+      <Button type="submit" busy={busy}>
         {invite ? "Generate invitation" : "Generate recovery key"}
-      </button>
+      </Button>
       {msg && (
         <p
-          className="notice"
-          style={{ overflowWrap: "anywhere" }}
-          role="status"
+          className={"notice " + (bad ? "bad" : "good")}
+          role={bad ? "alert" : "status"}
         >
-          {msg}
+          {bad ? msg : <code className="token">{msg}</code>}
         </p>
       )}
     </form>
@@ -264,6 +277,7 @@ function Storage() {
   async function check() {
     try {
       show(await request("database"));
+      set("");
     } catch (e) {
       set((e as Error).message);
       show(undefined);
@@ -284,39 +298,29 @@ function Storage() {
     };
   }, []);
   return (
-    <section className="panel stack">
-      <div className="between">
-        <h2>
-          <Database />
-          Database
-        </h2>
-        <button className="soft" onClick={check}>
+    <section className="card stack">
+      <div className="section-head">
+        <h2>Database</h2>
+        <Button variant="ghost" onClick={check}>
           Check connection
-        </button>
+        </Button>
       </div>
       {db && (
         <>
-          <div className="notice">
-            {db.engine} ·{" "}
+          <p className={"notice " + (db.integrity === "ok" ? "good" : "bad")}>
+            {db.engine}:{" "}
             {db.integrity === "ok"
               ? db.engine === "SQLite"
-                ? "Connected · Integrity check passed"
-                : "Connected · Query succeeded"
+                ? "connected, integrity check passed"
+                : "connected, query succeeded"
               : db.integrity}{" "}
-            · {new Date(db.checked * 1000).toLocaleTimeString()}
-          </div>
-          <div className="tiles">
-            {[
-              ["Accounts", db.accounts],
-              ["Passes", db.bookings],
-              ["Readings", db.samples],
-            ].map(([k, n]) => (
-              <div key={k}>
-                <small>{k}</small>
-                <h2>{n}</h2>
-              </div>
-            ))}
-          </div>
+            at {new Date(db.checked * 1000).toLocaleTimeString()}
+          </p>
+          <Metrics>
+            <Metric label="Accounts" value={db.accounts} />
+            <Metric label="Passes" value={db.bookings} />
+            <Metric label="Readings" value={db.samples} />
+          </Metrics>
         </>
       )}
       {db && db.engine !== "SQLite" && (
@@ -328,29 +332,34 @@ function Storage() {
       {db?.engine === "SQLite" && (
         <>
           <p>
-            Local mode stores accounts, settings, reservations and readings in
-            data/local.sqlite. Cloud sync is off.
+            Local mode stores accounts, settings, reservations and readings in{" "}
+            <code>data/local.sqlite</code>. Cloud sync is off.
           </p>
           <h3>Local backup</h3>
           <p>
             Save a verified copy on the laptop. Sessions and recovery codes are
-            excluded. Keep the file private.
+            left out. Keep the file private.
           </p>
-          <button
-            onClick={async () => {
-              try {
-                set("Saved " + (await request("backup", {})).file);
-              } catch (e) {
-                set((e as Error).message);
-              }
-            }}
-          >
-            <Archive />
-            Create backup
-          </button>
+          <div>
+            <Button
+              onClick={async () => {
+                try {
+                  toast("Saved " + (await request("backup", {})).file);
+                } catch (e) {
+                  toast((e as Error).message, true);
+                }
+              }}
+            >
+              <Archive /> Create backup
+            </Button>
+          </div>
         </>
       )}
-      {msg && <p role="status">{msg}</p>}
+      {msg && (
+        <p className="notice bad" role="alert">
+          {msg}
+        </p>
+      )}
     </section>
   );
 }
@@ -358,8 +367,9 @@ function Storage() {
 export function Appearance() {
   const [reduce, set] = useState(localStorage.getItem("motion") === "reduced");
   return (
-    <label className="row">
+    <label className="check">
       <input
+       className="input"
         type="checkbox"
         checked={reduce}
         onChange={(e) => {
@@ -376,6 +386,126 @@ export function Appearance() {
   );
 }
 
+const sections = [
+  ["General", Monitor],
+  ["Reservations", SlidersHorizontal],
+  ["Alerts & camera", BellRing],
+  ["Team", UsersRound],
+  ["Security", LockKeyhole],
+  ["Database", Database],
+  ["Appearance", Palette],
+] as const;
+
+function NumberField({
+  name,
+  label,
+  note,
+  unit,
+  ...rest
+}: {
+  name: string;
+  label: string;
+  note?: string;
+  unit: string;
+  defaultValue: number;
+  min: number;
+  max: number;
+}) {
+  return (
+    <label className="field">
+      {label}
+      <span className="unit">
+        <input
+          className="input"
+          type="number"
+          inputMode="numeric"
+          required
+          name={name}
+          {...rest}
+        />
+        {unit}
+      </span>
+      {note && <small>{note}</small>}
+    </label>
+  );
+}
+
+function Team({
+  staff,
+  role,
+}: {
+  staff: { email: string; role: string; name: string }[];
+  role: (v: string, email: string) => unknown;
+}) {
+  const [target, select] = useState("");
+  return (
+    <>
+      <section className="card stack">
+        <h2>Team access</h2>
+        <p className="lede">
+          Make a registered driver an attendant, or issue a one-time password
+          code. Check who you are talking to before you share a code.
+        </p>
+        {!staff.length && (
+          <p className="muted">
+            No driver accounts yet. Ask your team to create one on the driver
+            page first.
+          </p>
+        )}
+        <ul className="people">
+          {staff.map((p) => (
+            <li key={p.email} className="stack">
+              <div className="between">
+                <div className="person">
+                  <span className="avatar" aria-hidden="true">
+                    {p.name.slice(0, 1).toUpperCase()}
+                  </span>
+                  <div>
+                    <strong>{p.name}</strong>
+                    <small>
+                      {p.email}, {p.role === "staff" ? "attendant" : "driver"}
+                    </small>
+                  </div>
+                </div>
+                <div className="row wrap">
+                  <Button
+                    variant="ghost"
+                    onClick={async () => {
+                      const off = p.role === "staff";
+                      if (
+                        await ask({
+                          title: off
+                            ? "Remove attendant access?"
+                            : "Make this person an attendant?",
+                          body: `${p.email} is signed out and gets the new access at the next sign-in.`,
+                          action: off ? "Remove access" : "Make attendant",
+                          danger: off,
+                        })
+                      )
+                        await role(off ? "driver" : "staff", p.email);
+                    }}
+                  >
+                    {p.role === "staff" ? "Remove access" : "Make attendant"}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    aria-expanded={target === p.email}
+                    onClick={() => select(p.email === target ? "" : p.email)}
+                  >
+                    Reset password
+                  </Button>
+                </div>
+              </div>
+              {target === p.email && <Password mode="issue" email={target} />}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <AdminCodes invite />
+    </>
+  );
+}
+
 export function Settings({
   config,
   minutes,
@@ -385,27 +515,11 @@ export function Settings({
   config: Config;
   minutes: number;
   staff: { email: string; role: string; name: string }[];
-  role: (v: string, email: string) => void;
+  role: (v: string, email: string) => unknown;
 }) {
-  const [page, tab] = useState("General");
-  const [target, select] = useState("");
+  const [page, tab] = useState<string>("General");
   const [msg, set] = useState("");
-  const sections = [
-    "General",
-    "Reservations",
-    "Alerts & camera",
-    "Team",
-    "Security",
-    "Database",
-  ];
-  const icons = [
-    Monitor,
-    SlidersHorizontal,
-    BellRing,
-    UsersRound,
-    LockKeyhole,
-    Database,
-  ];
+  const [busy, lock] = useState(false);
   const change = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
@@ -415,202 +529,160 @@ export function Settings({
       payload.guests = fd.has("guests");
       payload.accepting = fd.has("accepting");
     }
+    set("");
+    lock(true);
     try {
       await request("settings", payload);
-      set("Changes saved.");
+      toast("Changes saved.");
     } catch (e) {
       set((e as Error).message);
+    } finally {
+      lock(false);
     }
   };
   return (
-    <div className="stack settings">
-      <div className="tabs">
-        {sections.map((x, i) => {
-          const Icon = icons[i];
-          return (
-            <button
-              key={x}
-              className={x === page ? "" : "soft"}
-              onClick={() => {
-                tab(x);
-                select("");
-                set("");
-              }}
-            >
-              <Icon />
-              {x}
-            </button>
-          );
-        })}
-      </div>
-      {page === "Database" ? (
-        <Storage />
-      ) : page === "Security" ? (
-        <section className="panel stack">
-          <h2>Administrator security</h2>
-          <Password mode="change" />
-          <AdminCodes />
-        </section>
-      ) : page === "Team" ? (
-        <section className="panel stack">
-          <AdminCodes invite />
-          <h2>Team access and password recovery</h2>
-          <p>
-            Promote registered drivers to attendants. Verify the account holder
-            before issuing a recovery code.
-          </p>
-          {!staff.length && (
-            <p>
-              No driver accounts yet. Create a driver account in a separate
-              browser profile.
-            </p>
-          )}
-          {staff.map((p) => (
-            <div key={p.email} className="stack item">
-              <div className="between">
-                <div>
-                  <strong>
-                    {p.name} · {p.role}
-                  </strong>
-                  <p>{p.email}</p>
-                </div>
-                <div className="row wrap">
-                  <button
-                    className="soft"
-                    onClick={() => {
-                      if (confirm("Change access for " + p.email + "?"))
-                        role(p.role === "staff" ? "driver" : "staff", p.email);
-                    }}
-                  >
-                    {p.role === "staff" ? "Remove staff role" : "Make staff"}
-                  </button>
-                  <button
-                    className="soft"
-                    onClick={() => select(p.email === target ? "" : p.email)}
-                  >
-                    Reset password
-                  </button>
-                </div>
-              </div>
-              {target === p.email && <Password mode="issue" email={target} />}
-            </div>
-          ))}
-        </section>
-      ) : (
-        <form className="panel stack" onSubmit={change} key={page}>
-          <h2>{page}</h2>
-          {page === "General" && (
-            <>
-              <label>
+    <div className="settings">
+      <nav className="tabs" aria-label="Settings sections">
+        {sections.map(([x, Icon]) => (
+          <button
+            key={x}
+            type="button"
+            aria-current={x === page ? "true" : undefined}
+            onClick={() => {
+              tab(x);
+              set("");
+            }}
+          >
+            <Icon aria-hidden="true" />
+            {x}
+          </button>
+        ))}
+      </nav>
+      <div className="stack">
+        {page === "Database" ? (
+          <Storage />
+        ) : page === "Appearance" ? (
+          <section className="card stack">
+            <h2>Appearance</h2>
+            <p className="muted">These choices apply to this browser only.</p>
+            <ThemeSwitcher />
+            <Appearance />
+          </section>
+        ) : page === "Security" ? (
+          <>
+            <section className="card stack">
+              <h2>Change your password</h2>
+              <Password mode="change" />
+            </section>
+            <AdminCodes />
+          </>
+        ) : page === "Team" ? (
+          <Team staff={staff} role={role} />
+        ) : (
+          <form className="card stack" onSubmit={change} key={page}>
+            <h2>{page}</h2>
+            {page === "General" && (
+              <label className="field">
                 Parking facility name
                 <input
+                  className="input"
                   name="name"
                   required
                   maxLength={60}
                   defaultValue={config.name}
                 />
+                <small>Shown on the home page and the entrance display.</small>
               </label>
-              <p>
-                The name appears on the dashboard selector and gate display.
-              </p>
-              <Appearance />
-            </>
-          )}
-          {page === "Reservations" && (
-            <>
-              <label>
-                Standard hold in minutes
-                <input
-                  required
-                  type="number"
+            )}
+            {page === "Reservations" && (
+              <>
+                <div>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      name="accepting"
+                      defaultChecked={config.accepting}
+                    />
+                    Accept new reservations
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      name="guests"
+                      defaultChecked={config.guests}
+                    />
+                    Let guests reserve without an account
+                  </label>
+                </div>
+                <NumberField
                   name="minutes"
+                  label="Hold time"
+                  unit="minutes"
                   defaultValue={minutes}
                   min={1}
                   max={120}
+                  note="How long a space stays reserved before check-in."
                 />
-              </label>
-              <label>
-                Demo hold in minutes
-                <input
-                  required
-                  type="number"
+                <NumberField
                   name="demoMinutes"
+                  label="Hold time in the demo lot"
+                  unit="minutes"
                   defaultValue={config.demoMinutes}
                   min={1}
                   max={30}
                 />
-              </label>
-              <label>
-                Entrance code lifetime in seconds
-                <input
-                  required
-                  type="number"
+                <NumberField
                   name="rotation"
+                  label="Entrance code lifetime"
+                  unit="seconds"
                   defaultValue={config.rotation}
                   min={15}
                   max={180}
+                  note="Existing passes keep their original deadlines."
                 />
-              </label>
-              <label className="row">
-                <input
-                  type="checkbox"
-                  name="accepting"
-                  defaultChecked={config.accepting}
-                />
-                Accept new reservations
-              </label>
-              <label className="row">
-                <input
-                  type="checkbox"
-                  name="guests"
-                  defaultChecked={config.guests}
-                />
-                Allow guests to reserve
-              </label>
-              <small>Existing passes keep their original deadlines.</small>
-            </>
-          )}
-          {page === "Alerts & camera" && (
-            <>
-              <label>
-                Low availability warning at this many spaces
-                <input
-                  required
-                  type="number"
+              </>
+            )}
+            {page === "Alerts & camera" && (
+              <>
+                <NumberField
                   name="lowSpaces"
+                  label="Warn when this few spaces are left"
+                  unit="spaces"
                   defaultValue={config.lowSpaces}
                   min={0}
                   max={300}
                 />
-              </label>
-              <label>
-                Flag an unoccupied check-in after this many minutes
-                <input
-                  required
-                  type="number"
+                <NumberField
                   name="noShow"
+                  label="Flag a check-in that has not parked after"
+                  unit="minutes"
                   defaultValue={config.noShow}
                   min={1}
                   max={60}
                 />
-              </label>
-              <label>
-                Pause directions after this many seconds without a camera update
-                <input
-                  required
-                  type="number"
+                <NumberField
                   name="staleSeconds"
+                  label="Pause directions without a camera update after"
+                  unit="seconds"
                   defaultValue={config.staleSeconds}
                   min={2}
                   max={30}
                 />
-              </label>
-            </>
-          )}
-          <button>Save changes</button>
-          {msg && <p role="status">{msg}</p>}
-        </form>
-      )}
+              </>
+            )}
+            {msg && (
+              <p className="notice bad" role="alert">
+                {msg}
+              </p>
+            )}
+            <div>
+              <Button type="submit" busy={busy}>
+                Save changes
+              </Button>
+            </div>
+          </form>
+        )}
+      </div>
     </div>
   );
 }

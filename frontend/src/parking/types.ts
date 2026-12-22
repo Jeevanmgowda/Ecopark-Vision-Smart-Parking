@@ -1,0 +1,85 @@
+import type { Source } from "./Library";
+import type { Config } from "./Preferences";
+
+export type Bay = {
+  id: string;
+  state: string;
+  distance: number;
+  x: number;
+  y: number;
+  aisle?: number;
+};
+export type Pass = {
+  id: number;
+  bay: string;
+  state: string;
+  created: number;
+  expires: number;
+  pass: string;
+  checked: number;
+};
+export type Profile = {
+  name: string;
+  email: string;
+  vehicle: string;
+  preference: string;
+  role: string;
+};
+export type Shape = { id: string; poly: number[][]; type: string };
+export type Snapshot = {
+  postgres?: boolean;
+  source?: Source;
+  lot: string;
+  role: string;
+  profile: Profile | null;
+  fresh: boolean;
+  free: string[];
+  used: number;
+  bays: Bay[];
+  booking: Pass | null;
+  history: Pass[];
+  minutes: number;
+  defaultMinutes: number;
+  config: Config;
+  code: string;
+  now: number;
+  until: number;
+  active: Pass[];
+  staff: Profile[];
+  events: { ts: number; note: string }[];
+  stats: { ts: number; used: number; capacity: number; free: number }[];
+  models: Record<
+    string,
+    { accuracy: number; precision: number; recall: number; f1: number }
+  >;
+  camera: string;
+  videos: string[];
+  uploadLimit: number;
+  layout: Shape[];
+  forecast?: number[];
+  forecastModel?: string;
+  base?: string;
+  /** Set by this browser when the service stops answering. */
+  lost?: boolean;
+  feed?: {
+    fps: number;
+    method: string;
+    clock: string;
+    frame_size: number[];
+    source: { name: string };
+    accuracy: Record<string, { accuracy: number }>;
+  };
+};
+/** `message` says why it failed; status 0 means the service was not reached. */
+export type Result = { ok: boolean; message: string; data?: Snapshot; status: number };
+export type Attempt = (
+  action: string,
+  value?: string,
+  extra?: Record<string, string>,
+) => Promise<Result>;
+/** Like Attempt, but reports a failure to the user itself. */
+export type Action = (
+  action: string,
+  value?: string,
+  extra?: Record<string, string>,
+) => Promise<boolean>;

@@ -1,0 +1,144 @@
+/* Design tokens shared by the parking dashboards and the operator console. */
+@font-face {
+  font-family: "Geist";
+  src: url("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+/* Descends from the US highway alphabet. Used for bay numbers, counts and signs only. */
+@font-face {
+  font-family: "Overpass";
+  src: url("@fontsource-variable/overpass/files/overpass-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --font: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --sign: "Overpass", "Geist", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --surface-3: #e6ecf2;
+  --border: #e2e8f0;
+  --border-strong: #8391a5;
+  --text: #0f172a;
+  --text-2: #475569;
+  --text-3: #5b6b80;
+
+  --accent: #047857;
+  --accent-hover: #065f46;
+  --accent-soft: #d8f5e7;
+  --accent-text: #04694d;
+  --on-accent: #ffffff;
+  --forest: #064e3b;
+
+  --free: #16a34a;
+  --free-soft: #dcf5e4;
+  --free-text: #11692f;
+  --occupied: #dc2626;
+  --occupied-soft: #fde8e8;
+  --occupied-text: #b01c1c;
+  --held: #d97706;
+  --held-soft: #fdf0d5;
+  --held-text: #8f4a06;
+  --selected: #2563eb;
+  --selected-soft: #e0eaff;
+  --selected-text: #1d4fc4;
+  --info: #0284c7;
+  --info-soft: #e0f2fe;
+  --info-text: #075985;
+  --off: #64748b;
+  --off-soft: #e8edf3;
+  --off-text: #475569;
+
+  /* Validated for colour-blind separation: without and with guidance. */
+  --series-1: #0f766e;
+  --series-2: #d9622b;
+  --series-3: #008f72;
+  --grid: #e8edf3;
+  --axis: #b4c0ce;
+
+  --asphalt: #dfe5eb;
+  --kerb: #f6f8fa;
+  --paint: #ffffff;
+  --planting: #c6dfcd;
+  --car: #55647a;
+  --car-glass: #c9d4e0;
+
+  --r-ctl: 10px;
+  --r-card: 16px;
+  --r-lg: 22px;
+  --shadow-1: 0 1px 2px #0f172a0d;
+  --shadow-2: 0 8px 24px -8px #0f172a2e, 0 2px 6px #0f172a0f;
+  --shadow-3: 0 24px 60px -12px #0f172a52;
+  --focus: #2563eb;
+  --ctl: 44px;
+  --ease: cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #090f1a;
+  --surface: #111827;
+  --surface-2: #1a2436;
+  --surface-3: #263247;
+  --border: #293548;
+  --border-strong: #6b7c95;
+  --text: #f8fafc;
+  --text-2: #cbd5e1;
+  --text-3: #9aa9bd;
+
+  --accent: #34d399;
+  --accent-hover: #6ee7b7;
+  --accent-soft: #0c3a2e;
+  --accent-text: #5fe3b3;
+  --on-accent: #052e21;
+  --forest: #064e3b;
+
+  --free: #22c55e;
+  --free-soft: #0f3a26;
+  --free-text: #7be3a4;
+  --occupied: #f05252;
+  --occupied-soft: #431d24;
+  --occupied-text: #fba5a5;
+  --held: #f0a02c;
+  --held-soft: #42300f;
+  --held-text: #fbcb7a;
+  --selected: #6096ff;
+  --selected-soft: #1b2f5c;
+  --selected-text: #a9c6ff;
+  --info: #38bdf8;
+  --info-soft: #0c324a;
+  --info-text: #93d9fb;
+  --off: #8293aa;
+  --off-soft: #232f42;
+  --off-text: #b7c3d3;
+
+  --series-1: #2dd4bf;
+  --series-2: #f08a55;
+  --series-3: #34d399;
+  --grid: #222e41;
+  --axis: #4a5a72;
+
+  --asphalt: #1b2433;
+  --kerb: #0d1522;
+  --paint: #67788f;
+  --planting: #173a2b;
+  --car: #8fa0b8;
+  --car-glass: #2a374b;
+
+  --shadow-1: none;
+  --shadow-2: 0 8px 24px -6px #000a, 0 0 0 1px #293548;
+  --shadow-3: 0 24px 60px -12px #000d, 0 0 0 1px #293548;
+  --focus: #7fb0ff;
+}
+
+@media (hover: hover) and (min-width: 1024px) {
+  :root {
+    --ctl: 40px;
+  }
+}

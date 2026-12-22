@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Download } from "lucide-react";
+import { ChartLine, Download } from "lucide-react";
 import { BarChart, LineChart } from "../components/Charts";
+import { EmptyState, Metric, Metrics, Skeleton } from "../ui/Bits";
+import { Button } from "../ui/Button";
 import "./emissions.css";
 
 type Search = { arrivals: number; unguided: number; guided: number };
@@ -13,8 +15,8 @@ type History = {
   assumptions: Record<string, number> & { currency: string };
 };
 
-const WITHOUT = "var(--without)";
-const WITH = "var(--with)";
+const WITHOUT = "var(--series-2)";
+const WITH = "var(--series-3)";
 const periods = [
   [1, "24 hours"],
   [7, "7 days"],
@@ -141,7 +143,7 @@ function Planner({ d }: { d: History }) {
       x + "% full",
     ]);
   return (
-    <section className="panel stack">
+    <section className="card stack">
       <h2>Yearly planner</h2>
       <p>Try a scenario for your own lot. This does not use recorded data.</p>
       <div className="planner">
@@ -176,7 +178,7 @@ function Planner({ d }: { d: History }) {
             step={5}
           />
           <p role="status">
-            <b className="large">{mass(seconds * d.kgPerSecond)}</b>
+            <b className="large num">{mass(seconds * d.kgPerSecond)}</b>
             <br />
             CO₂ avoided per year, with{" "}
             {amount(seconds * d.litresPerSecond)} L of fuel worth{" "}
@@ -188,7 +190,7 @@ function Planner({ d }: { d: History }) {
         </div>
         <div>
           <div className="between">
-            <h3>Yearly CO₂ by how full the lot is</h3>
+            <h3>Modelled yearly CO₂ by how full the lot is</h3>
             <Legend />
           </div>
           <LineChart
@@ -209,7 +211,7 @@ function Planner({ d }: { d: History }) {
 
 function Panel({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
-    <section className="panel stack">
+    <section className="card stack">
       <h2>{title}</h2>
       {children}
       <small>{note}</small>
@@ -247,7 +249,14 @@ export default function Emissions({ lot }: { lot: string }) {
     };
   }, [lot, days]);
 
-  if (!d) return <p className="notice">{fail || "Loading emissions…"}</p>;
+  if (!d)
+    return fail ? (
+      <p className="notice bad" role="alert">
+        {fail}
+      </p>
+    ) : (
+      <Skeleton height={360} />
+    );
   const a = d.assumptions;
   const buckets = group(d.hours, d.days);
   const total = d.hours.reduce(
@@ -318,11 +327,12 @@ export default function Emissions({ lot }: { lot: string }) {
   return (
     <div className="emissions stack">
       <div className="between">
-        <div className="switch" role="group" aria-label="Period">
+        <div className="seg-group" role="group" aria-label="Period">
           {periods.map(([n, label]) => (
             <button
               key={n}
-              className={days === n ? "on" : ""}
+              type="button"
+              className={"seg" + (days === n ? " active" : "")}
               aria-pressed={days === n}
               onClick={() => setDays(n)}
             >
@@ -330,12 +340,12 @@ export default function Emissions({ lot }: { lot: string }) {
             </button>
           ))}
         </div>
-        <button className="soft" disabled={!buckets.length} onClick={download}>
-          <Download /> CSV
-        </button>
+        <Button variant="ghost" disabled={!buckets.length} onClick={download}>
+          <Download /> Download CSV
+        </Button>
       </div>
-      {fail && <p className="notice">{fail}</p>}
-      <div className="tiles">
+      {fail && <p className="notice bad" role="status">{fail}</p>}
+      <Metrics>
         {[
           [
             "CO₂ avoided",
@@ -368,21 +378,22 @@ export default function Emissions({ lot }: { lot: string }) {
             amount(total.observed / 3600) + " h of readings",
           ],
         ].map(([label, value, note]) => (
-          <section className="panel" key={label}>
-            <small>{label}</small>
-            <h2>{value}</h2>
-            <small>{note}</small>
-          </section>
+          <Metric key={label} label={label} value={value} note={note} />
         ))}
-      </div>
+      </Metrics>
+      <p className="muted">
+        Arrivals are measured. Search time, fuel and CO₂ are modelled from them
+        with the assumptions at the end of this page.
+      </p>
       {!total.arrivals ? (
-        <p className="notice">
-          No arrivals recorded in this period. The charts fill in as cars park
-          while this lot is running.
-        </p>
+        <section className="card">
+          <EmptyState icon={ChartLine} title="No arrivals in this period">
+            <p>The charts fill in as cars park while this lot is running.</p>
+          </EmptyState>
+        </section>
       ) : (
         <>
-          <section className="panel stack">
+          <section className="card stack">
             <div className="between">
               <h2>Total CO₂ from searching for a space</h2>
               <Legend />
@@ -395,7 +406,7 @@ export default function Emissions({ lot }: { lot: string }) {
               xFmt={(v) =>
                 d.days === 7
                   ? stamp(Math.floor(v), { day: "numeric", month: "short", hour: "numeric" })
-                  : name(Math.floor(v))
+                  : name(d.days === 1 ? v : Math.floor(v))
               }
               series={[
                 { name: "Without guidance", color: WITHOUT, points: running("unguided") },
@@ -416,7 +427,7 @@ export default function Emissions({ lot }: { lot: string }) {
                 data={buckets.map((b) => ({
                   label: name(b.hour),
                   value: saved(b) * d.kgPerSecond,
-                  sub: `${b.arrivals} arrivals · ${amount(b.observed / 60)} min of readings`,
+                  sub: `${b.arrivals} arrivals, ${amount(b.observed / 60)} min of readings`,
                 }))}
               />
             </Panel>
@@ -449,10 +460,10 @@ export default function Emissions({ lot }: { lot: string }) {
               data={byHour}
             />
           </Panel>
-          <details className="panel">
+          <details className="card">
             <summary>View as a table</summary>
-            <div className="scroll">
-              <table>
+            <div className="table-wrap" tabIndex={0} role="region" aria-label="Table">
+              <table className="tbl">
                 <thead>
                   <tr>
                     {[
@@ -463,7 +474,7 @@ export default function Emissions({ lot }: { lot: string }) {
                       "CO₂ avoided",
                       "Fuel saved",
                     ].map((x) => (
-                      <th key={x}>{x}</th>
+                      <th scope="col" key={x}>{x}</th>
                     ))}
                   </tr>
                 </thead>
@@ -485,7 +496,7 @@ export default function Emissions({ lot }: { lot: string }) {
         </>
       )}
       <Planner d={d} />
-      <section className="panel stack">
+      <section className="card stack">
         <h2>How this is estimated</h2>
         <p>
           These figures are modeled, not measured from exhausts. They assume
@@ -494,8 +505,8 @@ export default function Emissions({ lot }: { lot: string }) {
           {lot === "replay" &&
             " Camera replays play recorded days faster than real time, so their totals do not describe a real day."}
         </p>
-        <div className="scroll">
-          <table>
+        <div className="table-wrap" tabIndex={0} role="region" aria-label="Table">
+          <table className="tbl">
             <tbody>
               {[
                 [

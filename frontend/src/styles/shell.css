@@ -1,0 +1,446 @@
+/* Page frame shared by both applications: top bar, sidebar, columns, settings. */
+.page {
+  width: 100%;
+  max-width: 1320px;
+  margin-inline: auto;
+  padding: 24px max(24px, env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom))
+    max(24px, env(safe-area-inset-left));
+}
+.narrow {
+  max-width: 680px;
+  margin-inline: auto;
+}
+.wrap-any {
+  overflow-wrap: anywhere;
+}
+
+/* Top bar */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding-top: env(safe-area-inset-top);
+}
+.topbar-in {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 1320px;
+  min-height: 60px;
+  margin-inline: auto;
+  padding: 6px max(24px, env(safe-area-inset-right)) 6px max(24px, env(safe-area-inset-left));
+}
+.topbar-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+.lot-picker {
+  width: auto;
+  max-width: 170px;
+}
+.account-btn {
+  flex: none;
+}
+.account-btn span {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topnav {
+  display: flex;
+  gap: 4px;
+  margin-left: 12px;
+}
+.topnav a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  color: var(--text-2);
+  font-weight: 540;
+  text-decoration: none;
+}
+.topnav svg {
+  width: 17px;
+}
+.topnav a:hover {
+  background: var(--surface-2);
+}
+.topnav a[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--selected);
+}
+.conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 4px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 540;
+  white-space: nowrap;
+}
+.conn i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--free);
+}
+.conn time {
+  color: var(--text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.conn.stale i {
+  background: var(--held);
+}
+.conn.lost {
+  color: var(--occupied-text);
+}
+.conn svg {
+  width: 16px;
+}
+@media (max-width: 1023px) {
+  .topbar-in {
+    padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  }
+  .topnav {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  .conn time {
+    display: none;
+  }
+  .account-btn {
+    width: 44px;
+    padding: 0;
+  }
+  .account-btn span {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .page {
+    padding: 16px 16px calc(32px + env(safe-area-inset-bottom));
+  }
+  .topbar-in {
+    gap: 6px;
+    min-height: 56px;
+  }
+  .topbar-end {
+    gap: 4px;
+  }
+  .topbar .brand-name {
+    display: none;
+  }
+  .lot-picker {
+    max-width: 138px;
+    padding-left: 10px;
+    font-size: 16px;
+  }
+}
+@media (max-width: 379px) {
+  .topbar .conn:not(.lost) {
+    font-size: 0;
+    gap: 0;
+  }
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.person small {
+  display: block;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 620;
+}
+/* Administration */
+.admin {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+}
+.admin.slim {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+.sidebar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100dvh;
+  padding: 8px 14px 14px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.sidebar .brand {
+  padding-left: 5px;
+}
+.sidenav {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.sidenav h2 {
+  padding: 0 12px 4px;
+  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.sidenav a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--text-2);
+  font-weight: 530;
+  text-decoration: none;
+}
+.sidenav a:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.sidenav a[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.sidenav svg {
+  flex: none;
+  width: 19px;
+  height: 19px;
+}
+.sidenav b {
+  min-width: 22px;
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--occupied-soft);
+  color: var(--occupied-text);
+  font-size: 13px;
+  text-align: center;
+}
+.sidenav .end {
+  margin-top: auto;
+}
+.collapse {
+  justify-content: flex-start;
+  gap: 12px;
+  padding-inline: 12px;
+  font-size: 14px;
+}
+.admin.slim .sidebar :is(.brand-name, .sidenav h2, .sidenav span, .sidenav b, .collapse span) {
+  display: none;
+}
+.admin.slim .sidenav a,
+.admin.slim .collapse {
+  justify-content: center;
+  padding-inline: 0;
+}
+.admin.slim .sidenav > div + div {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.drawer .sidenav {
+  min-height: calc(100dvh - 100px);
+}
+.drawer .sidenav a {
+  min-height: 48px;
+}
+.drawer .dlg-body {
+  padding-inline: 14px;
+}
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.page-title h1 {
+  font-size: 20px;
+  letter-spacing: -0.018em;
+}
+.burger {
+  display: none;
+}
+.workspace {
+  min-width: 0;
+}
+@media (max-width: 1023px) {
+  .admin,
+  .admin.slim {
+    display: block;
+  }
+  .sidebar {
+    display: none;
+  }
+  .burger {
+    display: inline-flex;
+    margin-left: -10px;
+  }
+}
+@media (max-width: 640px) {
+  .page-title h1 {
+    font-size: 17px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .workspace .conn:not(.lost) {
+    font-size: 0;
+    gap: 0;
+  }
+  .workspace .lot-picker {
+    max-width: 128px;
+  }
+  .workspace .topbar .theme-toggle {
+    display: none;
+  }
+}
+
+/* A wide primary column with a narrower companion */
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 348px);
+  gap: 16px;
+  align-items: start;
+}
+.split > .stack {
+  align-content: start;
+}
+@media (max-width: 1180px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.split.even {
+  align-items: stretch;
+}
+.big {
+  font-size: 38px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.big small {
+  font: 450 16px var(--font);
+}
+.split-list {
+  display: grid;
+}
+.split-list div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+.split-list div:first-child {
+  border-top: 0;
+}
+.split-list dt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text-2);
+}
+.split-list dd {
+  text-align: right;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.split-list dd.num {
+  font-size: 18px;
+  font-weight: 700;
+}
+.facts {
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+/* Settings */
+.settings {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 680px);
+  gap: 28px;
+  align-items: start;
+}
+.settings .tabs {
+  display: grid;
+  gap: 2px;
+}
+.settings .tabs button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-2);
+  font-weight: 520;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings .tabs button:hover {
+  background: var(--surface-3);
+}
+.settings .tabs button[aria-current] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.settings .tabs svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+@media (max-width: 900px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .settings .tabs {
+    display: flex;
+    margin-inline: -16px;
+    padding: 4px 16px;
+    overflow-x: auto;
+  }
+  .settings .tabs button {
+    flex: none;
+    min-height: 44px;
+  }
+}
+

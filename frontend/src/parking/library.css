@@ -1,34 +1,25 @@
 .library {
-  min-width: 0;
+  width: 100%;
   max-width: 1080px;
   margin-inline: auto;
-  width: 100%;
 }
-.library .wrap {
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.library label {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-.library select {
-  min-width: 0;
-  text-overflow: ellipsis;
+.library .scroll-x {
+  overflow-x: auto;
+  margin-inline: -16px;
+  padding-inline: 16px;
 }
 .library .movie {
   position: relative;
-  background: #112e36;
-  line-height: 0;
-  border-radius: 14px;
   overflow: hidden;
+  border-radius: 12px;
+  background: #0c1420;
+  line-height: 0;
   isolation: isolate;
 }
 .library .movie video,
 .library .movie img {
-  width: 100%;
   display: block;
+  width: 100%;
   max-height: 65vh;
   object-fit: contain;
 }
@@ -39,17 +30,34 @@
   height: 100%;
   pointer-events: none;
 }
-.library .movie video {
-  min-height: 150px;
-}
 .library .movie.mark svg {
   pointer-events: auto;
   cursor: crosshair;
   touch-action: none;
 }
+/* While marking, the picture box must equal the picture itself. */
 .library .movie.mark video,
 .library .movie.mark img {
   max-height: none;
+}
+.library .movie .markpoint {
+  fill: #ffd84d;
+  stroke: #0c1420;
+  stroke-width: 2;
+}
+.library .count {
+  min-width: 118px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.library .between .select {
+  width: auto;
+}
+.library .pager {
+  display: grid;
+  grid-template-columns: auto minmax(0, 220px) auto;
+  justify-content: space-between;
+  gap: 8px;
 }
 .library .galleryGrid {
   display: grid;
@@ -57,87 +65,64 @@
   grid-template-columns: repeat(4, 1fr);
 }
 .library .galleryGrid.crop {
-  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 5px;
 }
 .library .galleryGrid button {
+  width: 100%;
   padding: 0;
-  min-height: 0;
   border: 0;
   border-radius: 6px;
-  width: 100%;
+  background-color: var(--surface-3);
   background-repeat: no-repeat;
+  cursor: pointer;
 }
 .library .galleryGrid button[aria-pressed="true"] {
-  outline: 3px solid var(--teal);
+  outline: 3px solid var(--selected);
   outline-offset: 1px;
+}
+.library .galleryGrid button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
 }
 .library .inspect {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(185px, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 2fr) minmax(190px, 1fr);
+  gap: 20px;
   align-items: center;
 }
 .library .inspect.crop {
   grid-template-columns: minmax(125px, 180px) 1fr;
 }
+.library .inspect .stack {
+  gap: 8px;
+}
+.library .inspect .link {
+  padding-block: 6px;
+}
 .library .focusPhoto {
-  border-radius: 10px;
+  border-radius: 12px;
   background-repeat: no-repeat;
-  background-color: #d9e5e4;
-}
-.library .inspect a,
-.library > a {
-  text-decoration: underline;
-  color: var(--teal);
-}
-.library .row button {
-  flex: 0 1 auto;
-}
-.library .row svg {
-  flex-shrink: 0;
-}
-.library .tiles .panel {
-  padding: 10px;
-}
-.library .stack,
-.library .inspect > * {
-  min-width: 0;
-}
-.library .movie .markpoint {
-  fill: #ffe9ad;
-  stroke: #18292e;
-  stroke-width: 2;
-}
-.library .wrap > * {
-  overflow-wrap: anywhere;
-}
-.library .notice span {
-  flex: 1;
-  min-width: 165px;
+  background-color: var(--surface-3);
 }
 @media (max-width: 680px) {
-  .library .inspect,
-  .library .inspect.crop {
+  .library .inspect {
     grid-template-columns: 1fr;
   }
-  .library .inspect.crop .focusPhoto {
-    width: 140px;
+  .library .inspect.crop {
+    grid-template-columns: 110px 1fr;
   }
   .library .galleryGrid.photo {
     grid-template-columns: repeat(2, 1fr);
   }
-  .library .row button {
-    flex: 1 0 auto;
+  .library .pager .btn {
+    padding-inline: 10px;
   }
-  .library .movie video {
-    min-height: 0;
-  }
-  .library .row.wrap {
-    gap: 6px;
-  }
-  .library h2 {
-    font-size: 18px;
-    overflow-wrap: anywhere;
+}
+
+/* Four tabs fit a phone only without their icons. */
+@media (max-width: 520px) {
+  [aria-label="Collection"] .seg svg {
+    display: none;
   }
 }

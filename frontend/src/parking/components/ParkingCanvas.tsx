@@ -932,15 +932,12 @@ export const ParkingCanvas: React.FC<ParkingCanvasProps> = ({ simRef, onSlotClic
   };
 
   return (
-    <div className="overflow-hidden rounded-lg border border-gray-300 bg-white p-1.5 shadow-sm">
-      <div className="mb-1.5 flex items-center justify-between px-1.5 text-xs text-gray-600">
-        <span className="font-semibold text-gray-800">Overhead Camera Feed (Simulated CCTV)</span>
-        <span className="text-[11px] text-gray-500">Click any bay to dispatch or depart a car</span>
-      </div>
+    <div className="sim-canvas">
       <canvas
         ref={canvasRef}
         onClick={handleClick}
-        className="block w-full h-auto cursor-pointer select-none rounded"
+        role="img"
+        aria-label="Simulated overhead camera. Use the space list below to control it with a keyboard."
         style={{ aspectRatio: `${CANVAS_WIDTH} / ${CANVAS_HEIGHT}` }}
       />
     </div>
