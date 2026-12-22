@@ -225,7 +225,9 @@ class Shared:
             if cursor:
                 if "conf" in cursor:
                     e.conf = cursor["conf"]
-                    vars(e.debouncer).update(cursor["smoother"])
+                    # A frame saved by another release may hold a different filter's state.
+                    if cursor["smoother"].keys() == vars(e.debouncer).keys():
+                        vars(e.debouncer).update(cursor["smoother"])
                 if spec["kind"] == "dataset":
                     e.src.i = cursor["index"]
                 elif spec["kind"] == "video" and e.src.frame_idx != cursor["index"]:

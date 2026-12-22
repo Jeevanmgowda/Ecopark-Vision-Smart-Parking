@@ -170,7 +170,7 @@ class Parking:
                 (
                     x
                     for x in active
-                    if str(x["id"]) == value and x["state"] == "checked"
+                    if str(x["id"]) == value and x["state"] in ("checked", "parked")
                 ),
                 None,
             )

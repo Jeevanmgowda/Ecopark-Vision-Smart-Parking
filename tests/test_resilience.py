@@ -8,9 +8,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
+import pytest
 from fastapi.testclient import TestClient
 
 from backend import container
+from backend.postgres import Postgres
+from backend.shared import decode, encode
 from test_postgres import pg  # noqa: F401
 from test_replicas import replica
 
@@ -26,6 +29,15 @@ def admin_client(app, folder):
     return c
 
 
+def drop_connections():
+    """Neon suspends idle compute and drops sockets."""
+    with psycopg.connect(os.environ["ECOPARK_DATABASE_URL"], autocommit=True) as db:
+        return db.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE application_name='EcoPark' AND datname=current_database()"
+        ).fetchall()
+
+
 def test_worker_and_connection_recovery(pg):
     a = replica(pg / "a")
     c = admin_client(a, pg)
@@ -37,21 +49,56 @@ def test_worker_and_connection_recovery(pg):
         assert c.post("/local/source", json={"action": "dataset", "value": "UFPR04"}).is_success
         assert c.get("/local/state?lot=replay").json()["feed"]["clock"]
 
-        # Neon suspends idle compute and drops sockets; the app must reconnect itself.
-        with psycopg.connect(os.environ["ECOPARK_DATABASE_URL"], autocommit=True) as db:
-            killed = db.execute(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                "WHERE application_name='EcoPark' AND pid<>pg_backend_pid()"
-            ).fetchall()
-        assert len(killed) >= 2
-        codes = [c.get("/local/state").status_code for _ in range(3)]
-        assert codes[-1] == 200 and codes.count(503) <= 1, codes
+        # The app must reconnect itself, without failing the first visitor's request.
+        for url in ("/local/state", "/local/state?lot=replay", "/local/frame", "/local/database"):
+            assert drop_connections()
+            assert c.get(url).status_code == 200, url
         # The background camera reconnects its own connection and keeps advancing.
         first = c.get("/local/state?lot=replay").json()["feed"]["clock"]
         deadline = time.time() + 8
         while c.get("/local/state?lot=replay").json()["feed"]["clock"] == first:
             assert time.time() < deadline, "camera feed froze after the connection dropped"
             time.sleep(0.3)
+    finally:
+        c.__exit__(None, None, None)
+
+
+def test_connection_lost_mid_transaction_is_not_retried(pg):
+    db = Postgres(os.environ["ECOPARK_DATABASE_URL"])
+    try:
+        db.executescript("CREATE TABLE t(n int)")
+        with pytest.raises(psycopg.OperationalError):
+            with db.transaction():
+                db.execute("INSERT INTO t VALUES(1)")
+                drop_connections()
+                # Reconnecting here would commit the second half without the first.
+                try:
+                    db.execute("SELECT 1")
+                except psycopg.OperationalError:
+                    pass
+                db.execute("INSERT INTO t VALUES(2)")
+        assert db.execute("SELECT n FROM t").fetchall() == []
+        with db.transaction():
+            db.execute("INSERT INTO t VALUES(3)")
+        assert db.execute("SELECT n FROM t").fetchall() == [{"n": 3}]
+    finally:
+        db.close()
+
+
+def test_smoother_state_from_another_version_is_ignored(pg):
+    a = replica(pg / "a")
+    c = admin_client(a, pg)
+    try:
+        assert c.post("/local/source", json={"action": "dataset", "value": "UFPR04"}).is_success
+        assert c.get("/local/state?lot=replay").json()["fresh"]
+        with a.camera_lock, a.lock:  # as if the previous release had saved the last frame
+            row = a.site.db.execute("SELECT cursor_data FROM latest_frame").fetchone()
+            cursor = decode(row["cursor_data"])
+            cursor["smoother"]["ema"] = cursor["smoother"].pop("count")
+            a.site.db.execute("UPDATE latest_frame SET stamp=0,cursor_data=?", (encode(cursor),))
+            a.site.shared.close()
+        data = c.get("/local/state?lot=replay")
+        assert data.status_code == 200 and data.json()["fresh"]
     finally:
         c.__exit__(None, None, None)
 
@@ -153,7 +200,6 @@ def test_concurrent_container_startup(pg, monkeypatch):
 def test_rate_limit_keys_on_visitor_behind_proxy(monkeypatch):
     from types import SimpleNamespace
 
-    import pytest
     from fastapi import HTTPException
 
     from backend import local
@@ -171,6 +217,20 @@ def test_rate_limit_keys_on_visitor_behind_proxy(monkeypatch):
     with pytest.raises(HTTPException):
         local.limit(request("203.0.113.5"), "account")
     local.limit(request("198.51.100.7"), "account")  # another visitor is unaffected
+
+    # A full table is pruned without counting the visitor under someone else's key.
+    local.attempts.clear()
+    for i in range(4096):
+        local.attempts[(f"stale-{i}", "account")].append(0)
+    local.limit(request("203.0.113.5"), "account")
+    assert list(local.attempts) == [("203.0.113.5", "account")]
+    # A visitor already being tracked is still served while the table is full.
+    now = time.time()
+    for i in range(4095):
+        local.attempts[(f"busy-{i}", "account")].append(now)
+    local.limit(request("203.0.113.5"), "account")
+    with pytest.raises(HTTPException):
+        local.limit(request("198.51.100.7"), "account")
     local.attempts.clear()
 
 

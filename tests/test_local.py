@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from backend import local
 from backend.parking import Parking
+from test_postgres import pg  # noqa: F401
 
 
 def test_priority():
@@ -168,3 +169,44 @@ def test_separate_dashboards(monkeypatch, tmp_path):
         assert "active" not in c.get("/local/state?display=true").json()
         assert post("logout").is_success
         assert "active" not in state()
+
+
+@pytest.mark.parametrize("storage", ["sqlite", "postgres"])
+def test_parked_pass_survives_restart_without_locking_camera(storage, monkeypatch, tmp_path, request):
+    if storage == "postgres":
+        request.getfixturevalue("pg")
+    monkeypatch.setattr(local, "DATA", tmp_path)
+
+    def start():
+        return TestClient(local.app, client=("127.0.0.1", 51000), headers={"X-Eco": "1"})
+
+    def source(c, action, value=""):
+        return c.post("/local/source", json=dict(action=action, value=value)).status_code
+
+    def login(c):
+        password = next(tmp_path.glob("*-admin.txt")).read_text()
+        c.post("/local/action", json=dict(action="login", email="admin", password=password))
+
+    recording = ("video", "camera_demo_ufpr05_sunny_2013-04-09.mp4")
+    other = ("video", "camera_demo_ufpr05_cloudy_2013-03-14.mp4")
+    with start() as c:
+        login(c)
+        assert source(c, *recording) == 200
+        with local.lock, local.site.store.transaction():
+            # A bay the camera never reports, so the pass stays parked.
+            local.site.db.execute(
+                "INSERT INTO bookings(lot,owner,bay,state,created,expires,pass,checked) "
+                "VALUES('replay','driver','gone','parked',1,2,'p',1)"
+            )
+    with start() as c:
+        login(c)
+        assert source(c, *other) == 409
+        assert source(c, "disconnect") == 409
+        assert source(c, *recording) == 200
+        parked = c.get("/local/state?lot=replay").json()["active"]
+        assert [b["state"] for b in parked] == ["parked"]
+        assert c.post(
+            "/local/action",
+            json=dict(action="release", lot="replay", value=str(parked[0]["id"])),
+        ).is_success
+        assert source(c, *other) == 200

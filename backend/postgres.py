@@ -1,6 +1,6 @@
 """PostgreSQL storage with transaction-scoped coordination across replicas."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 import sqlite3
 from pathlib import Path
@@ -37,6 +37,7 @@ class Postgres:
             )
         self.local = host in ("localhost", "127.0.0.1", "::1")
         self.conn = None
+        self.depth = 0
         self.connect()
 
     @staticmethod
@@ -98,19 +99,51 @@ class Postgres:
     def close(self):
         self.conn.close()
 
+    def reconnect(self):
+        try:
+            self.connect()
+        except RuntimeError as exc:
+            raise psycopg.OperationalError(str(exc)) from None
+
+    def lost(self):
+        # Never reconnect inside a transaction: its earlier writes are gone.
+        return self.conn.closed and not self.depth
+
     @contextmanager
     def transaction(self, *, schema=False):
-        if self.conn.closed:
-            self.connect()
-        with self.conn.transaction():
-            if schema:
-                self.conn.execute("SELECT pg_advisory_xact_lock(728155930)")
-            yield
+        if self.lost():
+            self.reconnect()
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(self.conn.transaction())
+            except psycopg.OperationalError:
+                # An idle connection dropped by the server only shows up here, at BEGIN.
+                if not self.lost():
+                    raise
+                self.reconnect()
+                stack.enter_context(self.conn.transaction())
+            self.depth += 1
+            try:
+                if schema:
+                    self.conn.execute("SELECT pg_advisory_xact_lock(728155930)")
+                yield
+            finally:
+                self.depth -= 1
 
     def execute(self, sql, args=()):
         # Only fixed application SQL uses qmark placeholders.
+        sql = sql.replace("?", "%s")
+        if self.lost():
+            self.reconnect()
         try:
-            return self.conn.execute(sql.replace("?", "%s"), args)
+            try:
+                return self.conn.execute(sql, args)
+            except psycopg.OperationalError:
+                # Only reads are repeated: a write may have committed before the drop.
+                if not self.lost() or not sql.lstrip().startswith("SELECT"):
+                    raise
+                self.reconnect()
+                return self.conn.execute(sql, args)
         except psycopg.IntegrityError:
             raise sqlite3.IntegrityError("Record conflict") from None
 

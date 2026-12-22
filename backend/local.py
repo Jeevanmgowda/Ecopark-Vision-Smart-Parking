@@ -514,9 +514,9 @@ def limit(request, key):
     now = time.time()
     address = client(request)
     if len(attempts) >= 4096:
-        for address in list(attempts):
-            if not attempts[address] or now - attempts[address][-1] > 60:
-                del attempts[address]
+        for old in list(attempts):
+            if not attempts[old] or now - attempts[old][-1] > 60:
+                del attempts[old]
         require(
             (address, key) in attempts or len(attempts) < 4096,
             "Try again later.",
@@ -983,6 +983,17 @@ def open_engine(spec, lot, db=None):
 camera_lock = threading.Lock()
 
 
+def may_switch(lot, spec=None):
+    """Active passes block a feed change, except reopening the feed they were made on."""
+    saved = site.rows("SELECT value FROM preferences WHERE id=2")
+    same = saved and json.loads(saved[0]["value"]) == [lot, spec]
+    require(
+        (same or not site.store.active(lot))
+        and (lot == site.camera or not site.store.active(site.camera)),
+        "Finish active passes before switching feeds.",
+    )
+
+
 @app.post("/local/source")
 def source(request: Request, body: Action):
     with camera_lock:
@@ -990,11 +1001,8 @@ def source(request: Request, body: Action):
         lot = "replay" if kind in ("video", "dataset") else "live"
         with lock, site.transaction(write=True):
             gate(request)
-            require(
-                not site.store.active(lot) and not site.store.active(site.camera),
-                "Finish active passes before switching feeds.",
-            )
             if kind == "disconnect":
+                may_switch(lot)
                 if site.shared:
                     site.shared.select(site.camera, None, None)
                     return {"lot": site.camera}
@@ -1030,12 +1038,20 @@ def source(request: Request, body: Action):
             spec["lot"] = v
         else:
             require(kind == "picamera", "Unknown camera type.")
+        with lock, site.transaction(write=True):
+            may_switch(lot, spec)
         engine = open_engine(spec, lot)
         with lock, site.transaction(write=True):
             old = site.engine
-            if site.store.active(lot) or site.store.active(site.camera):
+            try:
+                may_switch(lot, spec)
+            except HTTPException:
                 engine.stop()
-                raise HTTPException(409, "An active reservation prevents switching.")
+                raise
+            site.db.execute(
+                "INSERT INTO preferences VALUES(2,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+                (json.dumps([lot, spec]),),
+            )
             if site.shared:
                 site.shared.select(lot, spec, engine)
                 return {"lot": lot}

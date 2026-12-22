@@ -238,7 +238,7 @@ export async function booking(ctx, free) {
       b.state = "checked";
     } else if (
       (op === "cancel" && !b.checked) ||
-      (op === "release" && b.state === "checked")
+      (op === "release" && ["checked", "parked"].includes(b.state))
     )
       b.state = "cancelled";
     else if (op === "replace" && b.state === "conflict") {

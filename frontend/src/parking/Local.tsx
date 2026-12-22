@@ -1275,19 +1275,23 @@ function Desk({ s, act }: { s: Snapshot; act: Action }) {
               #{b.id} · {b.bay || "Queue"}
             </strong>
             <span>{b.state}</span>
-            {!b.checked
-              ? countdown(b.expires - s.now)
-              : b.state === "checked" && (
-                  <button
-                    className="soft"
-                    onClick={() => act("release", String(b.id))}
-                  >
-                    {s.now - b.checked > s.config.noShow * 60
-                      ? "No-show · "
-                      : ""}
-                    Release
-                  </button>
-                )}
+            {!b.checked ? (
+              countdown(b.expires - s.now)
+            ) : (
+              <button
+                className="soft"
+                onClick={() => {
+                  if (confirm(`Release this ${b.state} space?`))
+                    act("release", String(b.id));
+                }}
+              >
+                {b.state === "checked" &&
+                s.now - b.checked > s.config.noShow * 60
+                  ? "No-show · "
+                  : ""}
+                Release
+              </button>
+            )}
           </div>
         ))}
         <h3>Activity log</h3>
@@ -1722,17 +1726,15 @@ function Attendant({ s, act }: { s: Snapshot; act: Action }) {
                   {!b.checked ? (
                     <b>{countdown(b.expires - s.now)}</b>
                   ) : (
-                    b.state === "checked" && (
-                      <button
-                        className="soft"
-                        onClick={() => {
-                          if (confirm("Release this checked-in space?"))
-                            act("release", String(b.id));
-                        }}
-                      >
-                        Release
-                      </button>
-                    )
+                    <button
+                      className="soft"
+                      onClick={() => {
+                        if (confirm(`Release this ${b.state} space?`))
+                          act("release", String(b.id));
+                      }}
+                    >
+                      Release
+                    </button>
                   )}
                 </div>
               ))}
