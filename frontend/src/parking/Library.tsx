@@ -226,7 +226,7 @@ function Player({ clip, share }: { clip: Clip; share?: (v: object) => void }) {
           )}
           <small>
             {pred
-              ? "CNN + HOG-SVM predictions were computed on the original clip. Accuracy compares this frame with known labels. "
+              ? "Predictions were computed on the original clip with the model the app uses for this camera. Accuracy compares this frame with known labels. "
               : row.length
                 ? "Recorded occupancy labels. "
                 : "Video only. "}
@@ -383,7 +383,9 @@ function Gallery({ kind }: { kind: string }) {
               <p>
                 {item[2]} ·{" "}
                 {photo
-                  ? item[4] + " free, " + item[1] + " occupied of " + item[3]
+                  ? item[3]
+                    ? item[4] + " free, " + item[1] + " occupied of " + item[3]
+                    : "The dataset has no labels for this photo"
                   : item[1]
                     ? "Occupied"
                     : "Free"}

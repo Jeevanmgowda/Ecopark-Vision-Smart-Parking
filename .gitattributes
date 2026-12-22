@@ -25,3 +25,4 @@ uploads/cam5_rotated_morning_fog.mp4 -filter -diff -merge -text
 models/cnn.onnx -filter -diff -merge -text
 models/forecaster.joblib -filter -diff -merge -text
 models/hog_svm.joblib -filter -diff -merge -text
+models/camera_real/cnn.onnx -filter -diff -merge -text

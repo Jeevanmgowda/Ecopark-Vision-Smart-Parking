@@ -82,16 +82,18 @@ def test_debouncer_needs_consecutive_frames():
 
 def test_camera_calibration_applies_only_to_its_own_view():
     import json
-    from types import SimpleNamespace
 
     import numpy as np
 
+    from ecopark.ai_model import SlotClassifiers
     from ecopark.engine import Engine
+    from tools.calibrate_camera import RECORDINGS
 
     sq = lambda x: [[x, 0], [x + 10, 0], [x + 10, 10], [x, 10]]
     cam = {"polys": [sq(0), sq(20), sq(40), sq(60)], "offsets": [-2.0, -1.0, 0.0, 1.5]}
     e = Engine.__new__(Engine)
-    e.clf = SimpleNamespace(calibration=[cam])
+    e.clf = SlotClassifiers.__new__(SlotClassifiers)
+    e.clf.calibration = [cam]
     e.slots = [{"poly": sq(x)} for x in (0, 20, 40, 60, 200)]
     assert e._offsets().tolist() == [-2.0, -1.0, 0.0, 1.5, 0.0]
     assert e._camera == (cam, [0, 1, 2, 3])
@@ -101,14 +103,21 @@ def test_camera_calibration_applies_only_to_its_own_view():
     assert {c["camera"] for c in shipped} == {"PUCPR", "UFPR04", "UFPR05"}
     for c in shipped:
         assert len(c["polys"]) == len(c["offsets"]) and np.isfinite(c["offsets"]).all()
-        assert not set(c["fit_days"]) & set(c["test_days"])
-        assert set(c["recording_days"]) <= set(c["test_days"])
+        assert not set(c.get("fit_days", [])) & set(c["test_days"])
+        # The days the bundled recordings show are never trained on.
+        assert RECORDINGS[c["camera"]] <= set(c["test_days"])
     for c in shipped:
         if c.get("cnn"):  # shipped as a plain git file, not an LFS pointer
             onnx = open("models/camera_real/" + c["cnn"], "rb").read()
             assert len(onnx) > 10000 and not onnx.startswith(b"version https://git-lfs")
             assert 0 < c["cnn_cutoff"] < 1
             assert not set(c["cnn_train_days"] + c["cnn_select_days"]) & set(c["test_days"])
+
+
+def test_generic_model_ships_in_git_and_matches_the_browser_copy():
+    model = open("models/camera_real/cnn.onnx", "rb").read()
+    assert len(model) > 10000 and not model.startswith(b"version https://git-lfs")
+    assert model == open("frontend/public/replays/cnn.onnx", "rb").read()  # the phone capture page
 
 
 def test_diagonal_bays_crop_the_whole_bay():

@@ -8,7 +8,7 @@ import numpy as np
 
 from . import path
 from .features import batch_features, cnn_blob
-from .layout import centroid
+from .layout import centroid, poly_iou
 
 
 class SlotClassifiers:
@@ -38,6 +38,21 @@ class SlotClassifiers:
             if cam.get("cnn"):
                 import cv2
                 cam["net"] = cv2.dnn.readNetFromONNX(os.path.join(self.directory, cam["cnn"]))
+
+    def match(self, polys):
+        """The calibrated camera these bays belong to, and {bay index: that camera's bay index}, or (None, {})."""
+        # A camera moved between days has several views; the first matching view wins.
+        for cam in self.calibration:
+            for view in cam.get("views") or [cam["polys"]]:
+                hits = {}
+                for i, p in enumerate(polys):
+                    best = max(range(len(view)), key=lambda j: poly_iou(p, view[j]))
+                    if poly_iou(p, view[best]) >= 0.5:
+                        hits[i] = best
+                # Only the same camera view: a few bays overlapping by chance must not count.
+                if len(hits) >= max(3, len(polys) / 2):
+                    return cam, hits
+        return None, {}
 
     @property
     def available(self):

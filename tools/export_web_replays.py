@@ -1,26 +1,26 @@
-"""Package PKLot time-lapses and frozen camera predictions for browser playback."""
+"""Package PKLot time-lapses and stored predictions for browser playback.
+
+Run again after any model change: python -m tools.export_web_replays
+Predictions come from the same models the app uses for each camera. Existing videos are kept.
+"""
 
 import json
 import subprocess
 from pathlib import Path
 
 import cv2
-import imageio_ffmpeg
-import joblib
 import numpy as np
 
+from ecopark.ai_model import SlotClassifiers
 from ecopark.detector import slot_patches
-from ecopark.training import predict_cnn_onnx, predict_hog_svm
-from tools.train_camera import OUT
+from tools.auto_train import MODELS, current
 
 
 def export():
     cv2.setNumThreads(3)
     dest = Path("frontend/public/replays")
     dest.mkdir(parents=True, exist_ok=True)
-    model = json.loads((OUT / "metrics.json").read_text())
-    clf = joblib.load(OUT / "hog_svm.joblib")
-    weights = model["ensemble_weights"]
+    clf = SlotClassifiers(str(MODELS))
     catalog = []
     for path in sorted(Path("uploads").glob("camera_*.mp4")):
         sidecar = path.with_suffix(".truth.json")
@@ -43,16 +43,8 @@ def export():
         finally:
             cap.release()
         crops = np.stack(rows)
-        cnn = predict_cnn_onnx(str(OUT / "cnn.onnx"), crops)
-        svm = predict_hog_svm(clf, crops)
-        pred = (
-            (
-                weights["cnn"] * cnn + weights["hog_svm"] * svm
-                > model["ensemble_threshold"]
-            )
-            .astype(int)
-            .reshape(-1, len(slots))
-        )
+        busy, _ = current(clf, crops, data["polys"])
+        pred = busy.astype(int).reshape(-1, len(slots))
         labels = data["truth"][::repeats]
         assert len(labels) == len(pred) == len(meta["source_photos"])
         assert all(len(row) == len(slots) for row in labels)
@@ -75,33 +67,36 @@ def export():
             json.dumps(detail, allow_nan=False, separators=(",", ":"))
         )
         video = dest / path.name
-        subprocess.run(
-            [
-                imageio_ffmpeg.get_ffmpeg_exe(),
-                "-loglevel",
-                "error",
-                "-y",
-                "-i",
-                str(path),
-                "-an",
-                "-vf",
-                "scale=960:540",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-threads",
-                "3",
-                "-preset",
-                "fast",
-                "-crf",
-                "26",
-                "-movflags",
-                "+faststart",
-                str(video),
-            ],
-            check=True,
-        )
+        if not video.exists():
+            import imageio_ffmpeg
+
+            subprocess.run(
+                [
+                    imageio_ffmpeg.get_ffmpeg_exe(),
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-i",
+                    str(path),
+                    "-an",
+                    "-vf",
+                    "scale=960:540",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-threads",
+                    "3",
+                    "-preset",
+                    "fast",
+                    "-crf",
+                    "26",
+                    "-movflags",
+                    "+faststart",
+                    str(video),
+                ],
+                check=True,
+            )
         cap = cv2.VideoCapture(str(video))
         assert (
             cap.get(cv2.CAP_PROP_FRAME_COUNT) == len(data["truth"])

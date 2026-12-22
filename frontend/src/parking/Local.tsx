@@ -1,5 +1,6 @@
 import Library, { type Source } from "./Library";
 import Emissions from "./Emissions";
+import Train from "./Train";
 import { Appearance, Password, Settings, type Config } from "./Preferences";
 import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
@@ -1123,6 +1124,7 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
         </label>
         {err && <p role="alert">{err}</p>}
       </section>
+      <Train />
       {feed?.frame_size && (
         <section className="panel stack">
           <div className="between">

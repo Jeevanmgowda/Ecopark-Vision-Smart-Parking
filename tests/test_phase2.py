@@ -119,5 +119,10 @@ def test_blend_choice_penalises_sending_drivers_to_taken_bays():
     # One in ten of each class is ambiguous: only the cutoff decides which mistake is made.
     y = np.array([0] * 10 + [1] * 10)
     p = np.array([0.1] * 9 + [0.52] + [0.9] * 9 + [0.48])
-    cost, _, cutoff = choose(p, p, y)
+    cost, _, cutoff = choose(p, p, y, np.array(["A"] * 20))
     assert cutoff < 0.48 and cost == pytest.approx(0.1)
+    # A camera with many more crops does not outvote the others.
+    big = np.concatenate([np.repeat(y, 50), y])
+    clean = np.concatenate([np.repeat(np.where(y, 0.9, 0.1), 50), p])
+    cost, _, _ = choose(clean, clean, big, np.array(["B"] * 1000 + ["A"] * 20))
+    assert cost == pytest.approx(0.05)

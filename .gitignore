@@ -21,3 +21,4 @@ frontend/.env.local
 uploads/upload_*
 *.sqlite*
 *.db
+training_data/

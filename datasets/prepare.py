@@ -177,7 +177,7 @@ def main():
         for poly, t in zip(polys, truth):
             if t is not None and len(buckets[(lot, t)]) < half * 2:
                 buckets[(lot, t)].append(("slot", (xml, poly), w))
-    X, y, g, wt = [], [], [], []
+    X, y, g, wt, days = [], [], [], [], []
     img_cache = {}
     groups = sorted({k[0] for k in buckets})
     for grp in groups:
@@ -190,7 +190,7 @@ def main():
                     img = cv2.imread(payload)
                     if img is None:
                         continue
-                    patch = upright64(img)
+                    patch, day = upright64(img), ""
                 else:
                     xml, poly = payload
                     jp = xml[:-4] + ".jpg"
@@ -202,19 +202,21 @@ def main():
                     if img is None:
                         continue
                     patch = warp_patch(img, poly, size=64, margin=0.12)
-                X.append(patch); y.append(lab); g.append(grp); wt.append(w)
+                    day = os.path.basename(os.path.dirname(xml))
+                X.append(patch); y.append(lab); g.append(grp); wt.append(w); days.append(day)
         n0 = sum(1 for gg, yy in zip(g, y) if gg == grp and yy == 0)
         n1 = sum(1 for gg, yy in zip(g, y) if gg == grp and yy == 1)
         print(f"  {grp:<20} free {n0:>6}  occupied {n1:>6}")
     if not a.no_videos:
         print("recordings:")
         for patch, lab, grp, w in collect_videos(path("uploads"), a.video_every, a.per_video, a.include_real_videos):
-            X.append(patch); y.append(lab); g.append(grp); wt.append(w)
+            X.append(patch); y.append(lab); g.append(grp); wt.append(w); days.append("")
     if not X:
         sys.exit("No labelled data found. Run datasets/download.py first.")
     out = os.path.join(root, "patches.npz")
     np.savez_compressed(out, X=np.stack(X).astype(np.uint8), y=np.array(y, np.int64),
-                        group=np.array(g), weather=np.array(wt))
+                        group=np.array(g), weather=np.array(wt),
+                        day=np.array(days))  # PKLot day folder, so a camera's test days can be left out
     print(f"saved {len(X)} patches -> {out}")
 
 

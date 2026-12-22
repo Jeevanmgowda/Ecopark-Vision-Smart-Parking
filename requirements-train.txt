@@ -1,0 +1,4 @@
+# Only for training models (tools.auto_train, tools.train_camera). The app itself does not need these.
+#   pip install -r requirements-train.txt
+torch>=2.6
+onnx>=1.17

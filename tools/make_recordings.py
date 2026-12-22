@@ -19,6 +19,7 @@ import json
 import os
 import sys
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 
 import cv2
 import numpy as np
@@ -110,6 +111,47 @@ def make_synthetic(frames, fps, out_dir):
         _sidecar(out_dir, name, polys, truth, {"kind": "synthetic", "camera": cam, "weather": wx, "start_hour": start})
         save_layout(name, [{"id": s["id"], "poly": p} for s, p in zip(sim.slots, polys)], ent)
         print(f"  synthetic  {name:<28} {frames} frames  ({cam}, {wx})")
+
+
+def _training_view(seed, frames=40):
+    from ecopark.layout import warp_patch
+
+    cv2.setNumThreads(1)
+    rng = np.random.default_rng(seed)
+    X, y, w = [], [], []
+    cfg = load_config()
+    cfg["simulation"]["start_hour"] = float(rng.uniform(0, 24))
+    sim = ParkingSimulator(cfg, seed=seed)
+    sim.arrival_multiplier = float(rng.uniform(0.7, 1.8))
+    sim.seconds_per_frame = 60.0
+    src = np.float32([[0, 0], [W, 0], [W, H], [0, H]])
+    jitter = rng.uniform(0, 0.2, (4, 2)) * (W, H) * [[1, 1], [-1, 1], [-1, -1], [1, -1]]
+    M = cv2.getPerspectiveTransform(src, np.float32(src + jitter))
+    polys = [cv2.perspectiveTransform(np.float32(p)[None], M)[0] for p in sim.polys]
+    kind = str(rng.choice(["clear", "rain", "fog", "overcast", "glare"]))
+    for i in range(frames * 4):
+        sim.step()
+        if i % 4:
+            continue
+        f = cv2.warpPerspective(sim.render(), M, (W, H), borderMode=cv2.BORDER_CONSTANT, borderValue=(38, 40, 42))
+        f = weather(f, kind, rng)
+        truth = np.array(sim.truth())
+        for label in (0, 1):
+            bays = np.flatnonzero(truth == label)
+            for b in rng.choice(bays, min(3, len(bays)), replace=False):
+                X.append(warp_patch(f, polys[b], size=64, margin=0.12))
+                y.append(label)
+                w.append(kind)
+    return X, y, w
+
+
+def training_patches(views, seed):
+    """Labelled bay crops from random simulated cameras, times and weather, for training and tuning.
+
+    Never reuses the seeds or camera mounts of the bundled clips, which stay a test."""
+    with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        found = list(pool.map(_training_view, [100_000 + 1000 * seed + v for v in range(views)]))
+    return tuple(np.array([row for part in found for row in part[k]]) for k in range(3))
 
 
 def make_pklot(out_dir, fps, max_days_per=1, max_frames=300):

@@ -35,6 +35,7 @@ from .shared import Shared
 from .parking import ACTIVE, Parking, require
 from .postgres import configured_url
 from .security import browser_headers, camera_url, session_key, video_signature
+from .training import Trainer
 
 ROOT = Path(path())
 DATA = Path(os.environ.get("ECOPARK_RUNTIME_DIR", ROOT / "data"))
@@ -440,9 +441,13 @@ async def lifespan(app):
         urlsplit(origin).netloc for origin in (app.state.public_url, backend) if origin
     }
     site = Lot()
+    # The hosted container is short-lived and its models are baked in, so only the desktop app trains.
+    site.trainer = None if os.getenv("ECOPARK_CONTAINER") == "1" else Trainer(ROOT, DATA)
     try:
         yield
     finally:
+        if site.trainer:
+            site.trainer.stop()
         site.running = False
         if site.thread:
             site.thread.join(timeout=3)
@@ -1125,6 +1130,27 @@ def detect(request: Request):
     require(e and e.raw is not None, "No image.")
     slots, _ = e.hough_preview()
     return slots
+
+
+@app.get("/local/train")
+def training(request: Request):
+    with lock:
+        gate(request)
+    return {"available": True, **site.trainer.status()} if site.trainer else {"available": False}
+
+
+class Training(BaseModel):
+    model_config = {"extra": "forbid"}
+    folder: str = Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")
+
+
+@app.post("/local/train")
+def train(request: Request, body: Training):
+    with lock:
+        gate(request)
+    require(site.trainer, "Train on the desktop app, then deploy the new model.", 409)
+    site.trainer.start(body.folder)
+    return {"ok": True}
 
 
 class Bay(BaseModel):
