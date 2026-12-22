@@ -214,5 +214,26 @@
     }
   },
   "validation_cost": 0.02879963242660045,
-  "architecture": "ParkNet"
+  "architecture": "ParkNet",
+  "shipped": {
+    "trained_on": [
+      "CNR-EXT-camera1",
+      "CNR-EXT-camera2",
+      "CNR-EXT-camera3",
+      "CNR-EXT-camera4",
+      "CNR-EXT-camera5",
+      "CNR-EXT-camera6",
+      "CNR-EXT-camera7",
+      "CNR-EXT-camera8",
+      "CNR-EXT-camera9",
+      "CNRPark-A",
+      "CNRPark-B",
+      "PUCPR",
+      "SIM",
+      "UFPR04",
+      "UFPR05"
+    ],
+    "crops": 140988,
+    "note": "The scores in this file are from the run that left the test cameras out."
+  }
 }

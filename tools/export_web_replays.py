@@ -106,7 +106,12 @@ def export():
         catalog.append(item)
         print(item, video.stat().st_size, flush=True)
     assert len(catalog) == 6
-    (dest / "index.json").write_text(json.dumps(catalog, indent=2) + "\n")
+    # Keep the library's other clips.
+    index = dest / "index.json"
+    fresh = {item["id"]: item for item in catalog}
+    known = json.loads(index.read_text()) if index.exists() else []
+    known = [fresh.pop(item["id"], item) for item in known] + list(fresh.values())
+    index.write_text(json.dumps(known, indent=2) + "\n")
 
 
 if __name__ == "__main__":

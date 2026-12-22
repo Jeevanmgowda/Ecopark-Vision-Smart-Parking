@@ -9,7 +9,7 @@ An audit of every recording and PKLot photo found known cameras accurate (97-100
 - One command, or a Train button in the laptop version, turns labelled data into a tested camera model.
 - A stronger generic network, still run by OpenCV on one hosted CPU.
 - Before and after scores measured on data the models never trained on.
-- Library predictions and PKLot labels brought up to date.
+- Library predictions brought up to date. 160 PKLot photos have no labels in the published dataset; the library says so.
 
 ## Not goals
 Training on the hosted site (short-lived container, 4 MB uploads), automatic labelling, a promise of 100% accuracy.
