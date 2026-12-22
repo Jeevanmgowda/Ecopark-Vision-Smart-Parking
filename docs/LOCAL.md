@@ -38,7 +38,7 @@ The local server uses one Uvicorn worker and one Node process. Keep the trained 
 Open [Admin settings](http://127.0.0.1:8077/admin#Settings) after signing in. Six sections control the local facility.
 
 - **General** sets the facility name and device motion preference.
-- **Reservations** sets the default and demo timers, entrance code lifetime, guest access and whether new reservations are accepted. Existing deadlines remain unchanged.
+- **Reservations** sets the default and demo timers, entrance code lifetime (a scanned code still works for 2 minutes after the display moves on), guest access and whether new reservations are accepted. Existing deadlines remain unchanged.
 - **Alerts & camera** sets the low-space warning, no-show review delay and stale camera timeout.
 - **Team** manages attendant privileges and one-time recovery codes. Verify the account holder, select Reset password and confirm your admin password. Give the driver or attendant the displayed code privately. It expires after ten minutes and is consumed on successful reset. No email provider is required.
 - **Security** changes the administrator password and signs out other sessions. All signed-in users also have Password & sessions in My account. The password in data/local-admin.txt is for initial setup only. The file is not updated when passwords change.

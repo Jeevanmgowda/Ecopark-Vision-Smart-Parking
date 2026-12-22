@@ -138,6 +138,21 @@ class Parking:
                 self.change(b, "offer", now, free.pop(0))
         return free
 
+    def identify(self, lot, key):
+        """Refuse a scanned pass that is not active in this lot, and say why."""
+        known = self.rows("SELECT lot,state FROM bookings WHERE pass=?", key)
+        require(known, "This is not an EcoPark pass. Scan the QR on the driver's pass.")
+        found, state = known[0]["lot"], known[0]["state"]
+        require(
+            state not in ("completed", "expired", "cancelled"),
+            f"This pass is {state}. The driver needs a new one.",
+        )
+        name = {"demo": "Demo lot", "replay": "Camera replay", "live": "Live camera"}
+        require(
+            found == lot,
+            f"This pass is for another lot: {name.get(found)}. Switch lot and scan again.",
+        )
+
     def act(
         self,
         lot,
@@ -183,7 +198,7 @@ class Parking:
             )
             require(
                 action == "redeem" or valid_code,
-                "Invalid or expired entrance code.",
+                "This entrance code has expired. Scan the QR on the entrance display again.",
                 400,
             )
             self.db.execute("UPDATE bookings SET checked=? WHERE id=?", (now, b["id"]))

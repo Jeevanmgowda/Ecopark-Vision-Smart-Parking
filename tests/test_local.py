@@ -59,12 +59,23 @@ def test_local_service(monkeypatch, tmp_path):
         c.cookies.set("eco", guest)
         assert act("check", "wrong").status_code == 400
         code = c.get("/local/state?display=true").json()["code"]
+        # The display moves on while the driver is still confirming: the scanned code holds.
+        with local.lock:
+            local.site.until = 0
+            with local.site.store.transaction():
+                local.site.tick()
+            assert local.site.code != code and local.site.accepts(code, time.time())
+            assert not local.site.accepts(code, time.time() + local.GRACE + 1)
+            assert not local.site.accepts("", time.time())
         assert act("check", code).is_success
         assert act("check", code).status_code == 409
         c.cookies.clear()
         assert act(
             "login", email="admin", password=(tmp_path / "local-admin.txt").read_text()
         ).is_success
+        wrong = act("redeem", key, lot="replay")
+        assert wrong.status_code == 409 and "Demo lot" in wrong.json()["detail"]
+        assert "not an EcoPark pass" in act("redeem", "nonsense").json()["detail"]
         assert act("redeem", key).is_success
         assert act("redeem", key).status_code == 409
         assert act("weather", "rain").is_success

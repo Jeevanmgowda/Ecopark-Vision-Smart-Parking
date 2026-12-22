@@ -8,6 +8,7 @@ from threading import Barrier
 
 from fastapi.testclient import TestClient
 from backend import local
+from backend.shared import decode, encode
 from test_postgres import pg  # noqa: F401
 
 
@@ -64,7 +65,15 @@ def test_replicas(pg):
         assert sorted(codes) == [200] + [409] * 9
         assert bay not in cb.get(qr).json()["free"]
         winner = drivers[codes.index(200)]
-        assert post(winner, "check", value=ca.get(qr).json()["code"]).is_success
+        scanned = ca.get(qr).json()["code"]
+        # The display rotates on one replica; the other still accepts the code just scanned.
+        with a.lock:
+            row = a.site.db.execute("SELECT checkpoint FROM traffic WHERE id=1").fetchone()
+            sim, code, _, samples = decode(row["checkpoint"])
+            a.site.db.execute("UPDATE traffic SET checkpoint=? WHERE id=1",
+                              (encode([sim, code, time.time() - 1, samples]),))
+        assert cb.get(qr).json()["code"] != scanned
+        assert post(winner, "check", value=scanned).is_success
         assert cb.get("/local/state").json()["active"][0]["state"] == "checked"
         assert ca.post(
             "/local/source",

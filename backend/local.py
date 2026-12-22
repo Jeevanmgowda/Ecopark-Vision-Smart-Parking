@@ -44,6 +44,9 @@ VIDEOS = ROOT / "uploads"
 DIST = ROOT / "frontend/dist"
 lock = threading.RLock()
 attempts = defaultdict(deque)
+# Seconds an entrance code still works after the display moved on: time to walk through
+# scanning it, choosing a space and confirming.
+GRACE = 120
 # Requests a minute from one address. Anything not listed (sign-in, passwords, backups)
 # stays at 15, which is what slows down password guessing.
 LIMITS = {"scan": 120, "reserve": 30, "upload": 30}
@@ -171,9 +174,18 @@ class Lot:
                     self.tick(sync=False)
             time.sleep(0.055)
 
+    def accepts(self, code, now):
+        """The code on the entrance display, or one it showed within the last GRACE seconds."""
+        shown = [*self.samples.get("codes", []), [self.code, self.until]]
+        return bool(code) and any(code == c and now < until + GRACE for c, until in shown)
+
     def tick(self, action="", value=None, sync=True):
         now = time.time()
         if now >= self.until:
+            if self.code:
+                # Kept in samples, which every replica shares and older releases ignore.
+                past = [c for c in self.samples.get("codes", []) if now < c[1] + GRACE]
+                self.samples["codes"] = [*past, [self.code, self.until or now]]
             self.code = f"{secrets.randbelow(1000000):06d}"
             self.until = now + self.config.rotation
         if sync:
@@ -730,6 +742,8 @@ def action(body: Action, request: Request, response: Response):
             if a in ("redeem", "check"):
                 limit(request, "scan")
             data = site.snapshot(lot, owner, role, now)
+            if a == "redeem" and role in ("admin", "staff"):
+                site.store.identify(lot, v)
             require(data["fresh"] or a in ("cancel", "release"), "Feed unavailable.")
             site.store.act(
                 lot,
@@ -740,7 +754,7 @@ def action(body: Action, request: Request, response: Response):
                 data["free"],
                 data["minutes"],
                 role in ("admin", "staff"),
-                now < site.until and v == site.code,
+                site.accepts(v, now),
             )
             site.snapshot(lot, owner, role, now)
         else:

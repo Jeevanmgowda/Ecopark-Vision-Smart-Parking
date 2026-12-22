@@ -206,6 +206,7 @@ function Scanner({
   }, [submit]);
   useEffect(() => {
     if (!open) return;
+    error("");
     let ended = false,
       stream: MediaStream | undefined;
     const canvas = document.createElement("canvas");
@@ -220,9 +221,15 @@ function Scanner({
         canvas.width,
         canvas.height,
       );
-      if (code) {
+      if (code && !ended) {
+        ended = true; // one scan, one check-in
         toggle(false);
-        send.current(code.data.split("#check=").pop()!);
+        const gate = code.data.match(/#check=(\d{6})$/)?.[1];
+        if (staff && gate)
+          error("That is the entrance QR. Scan the QR on the driver’s pass.");
+        else if (!staff && !gate)
+          error("That is not the entrance QR. Scan the one on the entrance display.");
+        else send.current(gate || code.data);
         return true;
       }
       return false;
@@ -246,7 +253,7 @@ function Scanner({
           stream = s;
           if (ref.current) ref.current.srcObject = s;
         })
-        .catch(() => error("Use a photo or enter the code below."));
+        .catch(() => ended || error("Use a photo or enter the code below."));
     const timer = setInterval(() => {
       const v = ref.current;
       if (v?.videoWidth) read(v, v.videoWidth, v.videoHeight);
@@ -256,7 +263,7 @@ function Scanner({
       clearInterval(timer);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [open]);
+  }, [open, staff]);
   return (
     <div className="stack">
       <button className="soft" onClick={() => toggle(!open)}>
@@ -279,9 +286,9 @@ function Scanner({
               accept="image/*"
             />
           </label>
-          {fail}
         </>
       )}
+      {fail && <p role="alert">{fail}</p>}
       <form
         className="row"
         onSubmit={(e) => {
@@ -648,6 +655,9 @@ function Driver({ s, act }: { s: Snapshot; act: Action }) {
                       : "Reserve space"}{" "}
                   <ArrowRight />
                 </button>
+                {hasCode && (
+                  <p>Entrance QR scanned. Reserve a space, then confirm.</p>
+                )}
                 <small>
                   Held for {s.minutes} minutes ·{" "}
                   {s.profile
