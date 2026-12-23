@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 import cv2
 import joblib
+import numpy as np
 import psycopg
 from fastapi import FastAPI, HTTPException, Query, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
@@ -51,7 +52,10 @@ GRACE = 120
 # stays at 15, which is what slows down password guessing.
 LIMITS = {"scan": 120, "reserve": 30, "upload": 30}
 # The hosting proxy rejects request bodies over 4.5 MB before they reach the app.
-UPLOAD_LIMIT = 4_000_000 if os.getenv("ECOPARK_CONTAINER") == "1" else 250_000_000
+HOSTED = os.getenv("ECOPARK_CONTAINER") == "1"
+UPLOAD_LIMIT = 4_000_000 if HOSTED else 250_000_000
+PICTURE_LIMIT = 1_000_000
+NO_HARDWARE = "The online server has no camera of its own. Choose “Webcam (this device)” instead."
 
 
 class Lot:
@@ -106,7 +110,7 @@ class Lot:
             else {}
         )
         self.sim = None
-        self.engine = None
+        self.engine = self.picture = None
         self.camera = "replay"
         self.fresh_at = 0
         self.code = ""
@@ -578,7 +582,8 @@ async def protect(request, call_next):
         ):
             return Response(status_code=411)
         upload_path = request.url.path == "/local/upload"
-        if int(length) > (UPLOAD_LIMIT + 65_536 if upload_path else 131072):
+        most = {"/local/upload": UPLOAD_LIMIT + 65_536, "/local/webcam": PICTURE_LIMIT + 4096}
+        if int(length) > most.get(request.url.path, 131072):
             return Response(status_code=413)
         if upload_path:
 
@@ -610,7 +615,11 @@ def state(request: Request, lot: str = "demo", display: bool = False):
         with lock, site.transaction():
             user = ("", "guest") if display else identity(request)
             data = site.snapshot(lot, *user, time.time(), readonly=True)
-            waiting = not data["fresh"] or site.shared.superseded if camera else False
+            waiting = camera and not site.shared.pushed and (
+                site.shared.superseded
+                or not site.engine
+                or time.time() - site.engine.state["observed"] >= site.config.staleSeconds
+            )
             return data, camera and site.shared.connected and site.camera == lot and waiting
 
     data, stale = read()
@@ -997,6 +1006,34 @@ def upload(request: Request, video: UploadFile):
     return {"name": dest.name}
 
 
+@app.post("/local/webcam")
+def webcam(request: Request, picture: UploadFile):
+    """The newest picture from the administrator's own camera, sent by their browser."""
+    with lock:
+        gate(request)
+    require(0 < (picture.size or 0) <= PICTURE_LIMIT, "The picture is too large.", 400)
+    jpeg = picture.file.read()
+    image = (
+        cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if jpeg.startswith(b"\xff\xd8")
+        else None
+    )
+    require(image is not None and max(image.shape) <= 1920, "Cannot read the picture.", 400)
+    if site.shared:
+        with lock:
+            used = site.shared.push(jpeg)
+    else:
+        site.picture = (time.time(), jpeg)
+        used = bool(site.engine) and site.engine.source["kind"] == "browser"
+    return {"used": used}  # false once another source is connected, so the browser can stop
+
+
+def newest_picture(after):
+    if site.shared:
+        return site.shared.newest(after)
+    return site.picture if site.picture and site.picture[0] > after else None
+
+
 def materialize(name, db=None):
     dest = VIDEOS / name
     if not dest.exists():
@@ -1023,6 +1060,7 @@ def open_engine(spec, lot, db=None):
         local=True,
     )
     engine = Engine(cfg=cfg, store=Store(str(DATA / f"observations-{lot}.db")))
+    engine.pictures = newest_picture
     try:
         ok, _ = engine.set_source(spec)
         require(ok, "Camera returned no frames.")
@@ -1070,7 +1108,7 @@ def source(request: Request, body: Action):
                     site.shared.select(site.camera, None, None)
                     return {"lot": site.camera}
                 previous = site.engine
-                site.engine = None
+                site.engine = site.picture = None
         if kind == "disconnect":
             if previous:
                 previous.stop()
@@ -1093,6 +1131,7 @@ def source(request: Request, body: Action):
             spec["path"] = str(VIDEOS / v)
         elif kind == "webcam":
             require(v.isdigit() and int(v) < 20, "Invalid camera number.")
+            require(not HOSTED, NO_HARDWARE)
             spec["index"] = int(v)
         elif kind == "url":
             spec["url"] = camera_url(v)
@@ -1100,7 +1139,8 @@ def source(request: Request, body: Action):
             require(v in ("UFPR04", "UFPR05", "PUCPR"), "Invalid camera.")
             spec["lot"] = v
         else:
-            require(kind == "picamera", "Unknown camera type.")
+            require(kind in ("picamera", "browser"), "Unknown camera type.")
+            require(kind == "browser" or not HOSTED, NO_HARDWARE)
         with lock, site.transaction(write=True):
             may_switch(lot, spec)
         engine = open_engine(spec, lot)
@@ -1120,6 +1160,8 @@ def source(request: Request, body: Action):
                 return {"lot": lot}
             site.camera = lot
             site.engine = engine
+            if kind != "browser":
+                site.picture = None
             engine.start()
         if old:
             old.stop()

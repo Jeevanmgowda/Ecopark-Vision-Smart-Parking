@@ -16,7 +16,7 @@ import numpy as np
 from . import load_config, path
 from .ai_model import OccupancyForecaster, SlotClassifiers, direction_hint
 from .calibrate import calibrate
-from .camera import PiCameraSource, PKLotReplaySource, VideoSource, pklot_lots
+from .camera import BrowserSource, PiCameraSource, PKLotReplaySource, VideoSource, pklot_lots
 from .detector import TemporalSmoother, ThresholdDetector, slot_patches
 from .display import EntryDisplay, sign_message
 from .emissions import EmissionsModel
@@ -198,6 +198,8 @@ class Engine:
                 new_src = VideoSource(src)
             elif kind == "dataset":
                 new_src = PKLotReplaySource(spec.get("lot", "UFPR04"))
+            elif kind == "browser":
+                new_src = BrowserSource(self.pictures)
             elif kind == "picamera":
                 new_src = PiCameraSource()
             else:

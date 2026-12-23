@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
+from ecopark.camera import BrowserSource
+
 from .preferences import Preferences
 from .parking import require
 
@@ -57,6 +59,8 @@ class Shared:
             CREATE UNLOGGED TABLE IF NOT EXISTS latest_frame (
                 id int PRIMARY KEY, version text, stamp float8, observation bytea,
                 jpeg bytea, raw bytea, cursor_data bytea);
+            CREATE UNLOGGED TABLE IF NOT EXISTS browser_picture (
+                id int PRIMARY KEY, stamp float8, jpeg bytea);
             CREATE TABLE IF NOT EXISTS camera_uploads (name text PRIMARY KEY, content bytea);
             CREATE TABLE IF NOT EXISTS camera_layouts (name text PRIMARY KEY, layout text);
         """)
@@ -72,7 +76,7 @@ class Shared:
 
     def restore(self):
         row = self.db.execute("""
-            SELECT t.stamp,t.checkpoint,p.value,c.lot,c.version,f.observation,f.stamp AS shot
+            SELECT t.stamp,t.checkpoint,p.value,c.lot,c.version,c.spec,f.observation,f.stamp AS shot
             FROM traffic t CROSS JOIN camera_control c
             LEFT JOIN preferences p ON p.id=1
             LEFT JOIN latest_frame f ON c.version=f.version AND f.id=1
@@ -90,6 +94,8 @@ class Shared:
             else None
         )
         self.connected = bool(row["version"])
+        # Only the sending browser can make a newer frame, so requests must not wait for one.
+        self.pushed = bool(row["spec"]) and json.loads(row["spec"])["kind"] == "browser"
         # An edit keeps the last frame visible but marks it superseded with stamp 0.
         self.superseded = row["shot"] == 0
         if row["checkpoint"]:
@@ -141,8 +147,26 @@ class Shared:
             (lot, version, json.dumps(spec) if spec else None, name),
         )
         self.db.execute("DELETE FROM latest_frame")
+        if not spec or spec["kind"] != "browser":
+            self.db.execute("DELETE FROM browser_picture")
         self.close()
         self.detector, self.version = engine, version
+
+    def push(self, jpeg):
+        self.db.execute(
+            """INSERT INTO browser_picture VALUES(1,?,?) ON CONFLICT(id)
+            DO UPDATE SET stamp=excluded.stamp,jpeg=excluded.jpeg""",
+            (time.time(), jpeg),
+        )
+        row = self.db.execute("SELECT spec FROM camera_control WHERE id=1").fetchone()
+        return bool(row["spec"]) and json.loads(row["spec"])["kind"] == "browser"
+
+    def newest(self, after):
+        # Callers hold camera_lock, which guards this connection.
+        row = self.cam.execute(
+            "SELECT stamp,jpeg FROM browser_picture WHERE id=1 AND stamp>?", (after,)
+        ).fetchone()
+        return row and (row["stamp"], bytes(row["jpeg"]))
 
     def edit(self, method=None, layout=None):
         require(self.connected, "Start a camera first.")
@@ -217,6 +241,10 @@ class Shared:
             if started - last < interval:
                 self.due = last + interval
                 return
+            if spec["kind"] == "browser" and not self.cam.execute(
+                "SELECT 1 FROM browser_picture WHERE stamp>?", (started - BrowserSource.MAX_AGE,)
+            ).fetchone():
+                return  # nobody is sending; opening the source would fail
             if not self.detector:
                 self.detector = self.open_engine(spec, row["lot"], self.cam)
                 self.version = row["version"]

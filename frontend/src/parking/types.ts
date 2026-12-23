@@ -66,7 +66,7 @@ export type Snapshot = {
     method: string;
     clock: string;
     frame_size: number[];
-    source: { name: string };
+    source: { name: string; kind?: string };
     accuracy: Record<string, { accuracy: number }>;
   };
 };

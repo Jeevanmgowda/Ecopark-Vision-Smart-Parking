@@ -9,7 +9,7 @@ The repository root is the Vercel project root. Its Dockerfile builds the same V
 * On first production startup the app copies accounts, settings, booking history, active passes, samples and unexpired guest sessions from eco_web into ecopark in one transaction. The original schema remains independent. Registered users sign in again. A rollback to the standalone deployment does not import subsequent changes automatically. Keep a database backup before any rollback.
 * Preview deployments check PostgreSQL connectivity with SELECT 1 and use disposable SQLite for local tests. Their administrator password stays in the preview container. They never need production credentials for dashboard testing.
 * PostgreSQL advisory locking allows one running coordinator per database. This is a single-worker demo. It does not support horizontal scaling of live state. Idle shutdown can discard simulator motion, camera selection, uploaded files and edited layouts. Durable bookings, accounts and settings remain in Neon.
-* Webcam and Pi camera options refer to hardware attached to the server. For a remote camera use a reachable stream explicitly listed in ECOPARK_CAMERA_URLS. For local hardware use the desktop launcher. Vercel request limits apply to browser uploads.
+* "Webcam (this device)" sends pictures from the administrator's browser and works hosted. The other camera options refer to hardware attached to the server. For a remote camera use a reachable stream explicitly listed in ECOPARK_CAMERA_URLS. For local hardware use the desktop launcher. Vercel request limits apply to browser uploads.
 
 ## Checks
 
@@ -22,5 +22,5 @@ Verify that /admin returns HTML with data-local="true". After signing in, /local
 - Instances stop after 5 idle minutes (SIGTERM, 30 s grace) and the next request cold-starts in about 4 s. All shared state lives in Neon. The first request after idle advances the simulator and expires overdue passes.
 - Several instances may run at once. Bookings and simulator writes serialize on a transaction-scoped advisory lock. Camera inference uses its own connection and try-lock, so only one instance computes each frame and a stale result is never published after a source or layout change.
 - Rate limits per visitor and minute: 120 scans, 30 reservations, 30 uploads, 15 for sign-in, passwords and backups. They are counted per instance (N instances allow N times as many) and keyed on `x-vercel-forwarded-for`.
-- Server-attached cameras (webcam, Pi camera) work only in the desktop app. Hosted, use a network camera URL that is reachable from the public internet.
+- Server-attached cameras (USB, Pi camera) work only in the desktop app. Hosted, use "Webcam (this device)", which sends pictures from the browser tab, or a network camera URL that is reachable from the public internet.
 - Preview deployments check the Neon connection, then run on SQLite and never write production data.

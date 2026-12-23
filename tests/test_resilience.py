@@ -7,6 +7,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import cv2
+import numpy as np
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -328,5 +330,53 @@ def test_replay_pace_and_unchanged_frames(pg):
         shared = a.site.shared
         assert {k: v[2][:2] for k, v in shared.shots.items()} == {False: b"\xff\xd8", True: b"\xff\xd8"}
         assert c.get("/local/frame?raw=true").content != c.get("/local/frame").content
+    finally:
+        c.__exit__(None, None, None)
+
+
+def picture(value):
+    ok, jpeg = cv2.imencode(".jpg", np.full((360, 640, 3), value, np.uint8))
+    assert ok
+    return {"picture": ("picture.jpg", jpeg.tobytes(), "image/jpeg")}
+
+
+def test_browser_webcam(pg):
+    """The browser sends pictures; no request waits on a camera only the browser can advance."""
+    a = replica(pg / "a")
+    c = admin_client(a, pg)
+    browser = {"action": "browser", "value": ""}
+    try:
+        with TestClient(a.app, headers=H) as guest:
+            assert guest.post("/local/webcam", files=picture(90)).status_code == 403
+        assert c.post("/local/webcam", files={"picture": ("a.jpg", b"\xff\xd8no", "image/jpeg")}).status_code == 400
+        assert c.post("/local/source", json=browser).status_code == 400  # nothing sent yet
+
+        assert c.post("/local/webcam", files=picture(90)).is_success
+        assert c.post("/local/source", json=browser).json() == {"lot": "live"}
+        began = time.time()
+        feed = c.get("/local/state?lot=live").json()["feed"]
+        assert time.time() - began < 5  # used to wait 10 s for spaces nobody had marked yet
+        assert feed["source"]["kind"] == "browser" and feed["frame_size"] == [640, 360]
+
+        first = c.get("/local/frame").headers["X-Frame"]
+        time.sleep(0.5)
+        assert c.get("/local/frame?after=" + first).status_code == 204  # no new picture, no new frame
+        assert c.post("/local/webcam", files=picture(200)).json() == {"used": True}
+        end = time.time() + 5
+        while (r := c.get("/local/frame?after=" + first)).status_code == 204 and time.time() < end:
+            time.sleep(0.05)
+        assert r.status_code == 200
+
+        # Neon empties unlogged tables when it restarts: the admin page must still open.
+        a.site.db.execute("DELETE FROM browser_picture")
+        a.site.db.execute("DELETE FROM latest_frame")
+        a.site.shared.close()
+        assert c.get("/local/state?lot=live").is_success
+
+        # Leaving the webcam removes its last picture.
+        assert c.post("/local/webcam", files=picture(90)).is_success
+        assert c.post("/local/source", json=RECORDING).is_success
+        assert not a.site.db.execute("SELECT 1 FROM browser_picture").fetchall()
+        assert c.post("/local/webcam", files=picture(90)).json() == {"used": False}
     finally:
         c.__exit__(None, None, None)

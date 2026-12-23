@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { chromium, expect, test, type Browser, type Page } from '@playwright/test'
 
 /* The parking dashboards against the real service and an empty database. */
 
@@ -177,4 +177,48 @@ test('no page scrolls sideways', async ({ page }) => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} at ${width}`).toBeLessThanOrEqual(0)
     }
   }
+})
+
+test('the admin connects the webcam of this device, and it stops when disconnected', async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.E2E_CHROME || undefined,
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  })
+  try {
+    const page = await (await browser.newContext({ baseURL: 'http://127.0.0.1:8141' })).newPage()
+    let sent = 0
+    page.on('request', r => { if (r.url().endsWith('/local/webcam')) sent++ })
+    await signIn(page, '/admin?lot=live#Camera')
+    await page.getByLabel('Source type').selectOption({ label: 'Webcam (this device)' })
+    await page.getByRole('button', { name: 'Connect', exact: true }).click()
+    await expect(page.locator('.feed img:not(.dim)')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: /This device/ })).toBeVisible()
+    // The page reloaded to show the lot, so the camera has to have carried on by itself.
+    const before = sent
+    await expect.poll(() => sent, { timeout: 10_000 }).toBeGreaterThan(before + 3)
+    await expect(page.getByText('This tab is not sending a picture')).toBeHidden()
+    // It keeps running on the other admin pages.
+    await page.goto('/admin?lot=live#Overview')
+    const there = sent
+    await expect.poll(() => sent, { timeout: 10_000 }).toBeGreaterThan(there + 2)
+    await page.goto('/admin?lot=live#Camera')
+    await page.getByRole('button', { name: 'Disconnect' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Disconnect' }).click()
+    await expect(page.getByText('No camera in this lot')).toBeVisible({ timeout: 15_000 })
+    const after = sent
+    await page.waitForTimeout(1500)
+    expect(sent).toBeLessThanOrEqual(after + 1)
+  } finally {
+    await browser.close()
+  }
+})
+
+test('a blocked webcam says how to allow it', async ({ page }) => {
+  await signIn(page, '/admin?lot=live#Camera')
+  await page.getByLabel('Source type').selectOption({ label: 'Webcam (this device)' })
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('', 'NotAllowedError'))
+  })
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Camera access is blocked')
 })

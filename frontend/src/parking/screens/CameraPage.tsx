@@ -16,13 +16,15 @@ import { ask, toast } from "../../ui/messages";
 import { api, percent, recording } from "../api";
 import Train from "../Train";
 import type { Action, Shape, Snapshot } from "../types";
+import { resumeWebcam, startWebcam, stopWebcam, useWebcam } from "../webcam";
 
 const kinds: Record<string, string> = {
   video: "Recording",
-  webcam: "Webcam",
+  browser: "Webcam (this device)",
   url: "CCTV stream",
   dataset: "PKLot photos",
-  picamera: "Pi Camera",
+  webcam: "Camera attached to the server",
+  picamera: "Pi Camera on the server",
 };
 const methods: Record<string, string> = {
   ensemble: "Ensemble",
@@ -224,19 +226,24 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
   const [editing, edit] = useState(false);
   const feed = s.feed;
   const ready = feed?.frame_size;
+  const webcam = useWebcam();
+  useEffect(resumeWebcam, []);
   async function start(source: string, input: string) {
     wait(source);
     msg("");
     try {
+      if (source === "browser") await startWebcam();
       const r = await api(
         "source",
         { action: source, value: input },
         AbortSignal.timeout(90000),
       );
+      if (source !== "browser") stopWebcam();
       const to = "/admin?lot=" + r.lot + "#Camera";
       if (location.pathname + location.search + location.hash === to) location.reload();
       else location.assign(to);
     } catch (e) {
+      if (source === "browser") stopWebcam();
       msg((e as Error).message);
     } finally {
       wait("");
@@ -296,6 +303,30 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
             ) : (
               <>
                 <Feed name={feed.source.name} />
+                {feed.source.kind === "browser" &&
+                  (webcam.on ? (
+                    !s.layout.length && (
+                      <p className="notice info">
+                        The camera is on. Choose Edit spaces to mark the parking
+                        spaces in the picture.
+                      </p>
+                    )
+                  ) : (
+                    <div className="notice info" role="status">
+                      <p>
+                        {webcam.error ||
+                          "This tab is not sending a picture. The camera may be running on another device."}
+                      </p>
+                      <Button
+                        variant="ghost"
+                        busy={busy === "browser"}
+                        disabled={!!busy}
+                        onClick={() => start("browser", "")}
+                      >
+                        Use this device’s camera
+                      </Button>
+                    </div>
+                  ))}
                 <div className="legend">
                   <span>
                     <i className="key free" /> Available
@@ -385,7 +416,8 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
               </select>
             </label>
           ) : (
-            kind !== "picamera" && (
+            kind !== "picamera" &&
+            kind !== "browser" && (
               <label className="field">
                 {kind === "webcam" ? "Device number" : "Stream address"}
                 <input
@@ -400,9 +432,15 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
               </label>
             )
           )}
+          {kind === "browser" && (
+            <small>
+              Your browser asks for permission first. Keep this tab open: the
+              picture stops when you close it.
+            </small>
+          )}
           <Button
             busy={busy === kind}
-            disabled={!!busy || (kind !== "picamera" && !v)}
+            disabled={!!busy || (kind !== "picamera" && kind !== "browser" && !v)}
             onClick={() => start(kind, v)}
           >
             <Plug /> {busy === kind ? "Connecting…" : "Connect"}
@@ -444,9 +482,9 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
                 : `Up to ${Math.floor(s.uploadLimit / 1e6)} MB.`}
             </small>
           </label>
-          {err && (
+          {(err || (!feed && webcam.error)) && (
             <p className="notice bad" role="alert">
-              {err}
+              {err || webcam.error}
             </p>
           )}
         </section>

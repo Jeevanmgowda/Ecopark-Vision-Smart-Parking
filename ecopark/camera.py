@@ -8,9 +8,11 @@ for any user-chosen layout via IoU matching.
 import glob
 import json
 import os
+import time
 import xml.etree.ElementTree as ET
 
 import cv2
+import numpy as np
 
 from . import data_root
 
@@ -67,6 +69,30 @@ class VideoSource:
 
     def close(self):
         self.cap.release()
+
+
+class BrowserSource:
+    """Pictures sent by a signed-in browser. `newest(after)` returns (stamp, jpeg) or None."""
+    kind = "browser"
+    fps = 8
+    MAX_AGE = 5  # seconds; an older picture says nothing about the bays now
+
+    def __init__(self, newest):
+        self.newest, self.seen, self.opened = newest, 0.0, False
+        self.name, self.key = "This device\u2019s camera", "browser"
+
+    def read(self):
+        found = self.newest(self.seen)
+        if not found or time.time() - found[0] > self.MAX_AGE:
+            return None, None, {}
+        # The first read only opens the source, so the same picture is analysed next.
+        if self.opened:
+            self.seen = found[0]
+        self.opened = True
+        return cv2.imdecode(np.frombuffer(found[1], np.uint8), cv2.IMREAD_COLOR), None, {}
+
+    def close(self):
+        pass
 
 
 class PiCameraSource:  # pragma: no cover - only on a Raspberry Pi
