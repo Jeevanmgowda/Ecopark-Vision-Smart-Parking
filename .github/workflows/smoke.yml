@@ -1,23 +1,40 @@
 name: Check the live site
 
-# Runs after Vercel reports a finished production deployment.
+# Runs on every push to main and waits for Vercel to serve that commit.
+# Vercel does not report deployments to GitHub here, so deployment_status never fires.
 on:
-  deployment_status:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
 
+# A newer push replaces the release this run is waiting for.
+concurrency:
+  group: live-site
+  cancel-in-progress: true
+
 jobs:
   smoke:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.deployment_status.state == 'success' &&
-      startsWith(github.event.deployment_status.environment, 'Production'))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     env:
       SITE: https://ecopark-vision-smart-parking.vercel.app
     steps:
+      - name: Wait for this commit to go live
+        if: github.event_name == 'push'
+        env:
+          WAIT_MINUTES: 20
+        run: |
+          want="\"release\":\"${GITHUB_SHA:0:7}\""
+          end=$((SECONDS + WAIT_MINUTES * 60))
+          until curl -fsS -m 15 "$SITE/local/health" | grep -qF "$want"; do
+            if [ "$SECONDS" -ge "$end" ]; then
+              echo "::error::${GITHUB_SHA:0:7} was not live after $WAIT_MINUTES minutes. Check the deployment in Vercel."
+              exit 1
+            fi
+            sleep 15
+          done
       - name: Database, simulator and models answer
         run: curl -fsS --retry 8 --retry-delay 5 --retry-all-errors "$SITE/local/ready"
       - name: Pages load with their security headers

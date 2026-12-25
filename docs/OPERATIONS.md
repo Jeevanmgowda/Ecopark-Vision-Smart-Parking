@@ -43,7 +43,7 @@ The service checks these at startup and refuses to start on a bad value. The mes
 2. Open the branch preview. Check `/local/ready` and click through driver, admin, staff and entrance pages.
 3. Take a backup (below).
 4. Merge to `main`. Vercel builds and deploys it.
-5. The "Check the live site" workflow runs after the deployment. It must be green.
+5. The "Check the live site" workflow starts with every push to `main`, waits up to 20 minutes for that commit to go live, then checks the site. It must be green.
 6. Sign in as administrator and open Settings, System health. No new errors should appear.
 7. After the first release with two-step sign-in: generate a recovery key and keep it somewhere private, then turn on two-step sign-in for each administrator.
 
