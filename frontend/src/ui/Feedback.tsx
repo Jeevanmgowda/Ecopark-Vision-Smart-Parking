@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { CircleAlert, CircleCheck, X } from "lucide-react";
+import { CircleAlert, CircleCheck, TriangleAlert, X } from "lucide-react";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { feedback } from "./messages";
@@ -25,11 +25,29 @@ export function Feedback() {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={"toast" + (t.bad ? " bad" : "")}
-            role={t.bad ? "alert" : "status"}
+            className={"toast " + t.tone}
+            role={t.tone === "bad" ? "alert" : "status"}
           >
-            {t.bad ? <CircleAlert /> : <CircleCheck />}
+            {t.tone === "bad" ? (
+              <CircleAlert aria-hidden="true" />
+            ) : t.tone === "warn" ? (
+              <TriangleAlert aria-hidden="true" />
+            ) : (
+              <CircleCheck aria-hidden="true" />
+            )}
             <span className="grow">{t.text}</span>
+            {t.undo && (
+              <button
+                type="button"
+                className="undo"
+                onClick={() => {
+                  feedback.dismiss(t.id);
+                  void t.undo!();
+                }}
+              >
+                Undo
+              </button>
+            )}
             <button
               type="button"
               aria-label="Dismiss"

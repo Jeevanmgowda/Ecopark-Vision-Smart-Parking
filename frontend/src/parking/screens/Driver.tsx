@@ -84,7 +84,7 @@ function Parking({
   const gone = !!picked && !b && s.fresh && !s.free.includes(picked);
   useEffect(() => {
     if (!gone) return;
-    toast(`${picked} was just taken. Showing the nearest free space.`, true);
+    toast(`${picked} was just taken. Showing the nearest free space.`, "warn");
     pick("");
   }, [gone, picked]);
 
@@ -268,7 +268,7 @@ export default function Driver({
     const id = s.booking?.id;
     if (last.current && !id && !s.lost) {
       const state = s.history.find((h) => h.id === last.current)?.state;
-      if (state && ending[state]) toast(ending[state], state === "expired");
+      if (state && ending[state]) toast(ending[state], state === "expired" && "warn");
     }
     if (!s.lost) last.current = id;
   }, [s.booking?.id, s.history, s.lost]);

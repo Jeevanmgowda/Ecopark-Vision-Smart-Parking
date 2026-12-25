@@ -166,7 +166,17 @@ function LayoutEditor({
           onClick={async () => {
             try {
               await api("layout", shapes);
-              toast(`Saved ${shapes.length} spaces.`);
+              toast(
+                `Saved ${shapes.length} spaces.`,
+                false,
+                first.length
+                  ? () =>
+                      api("layout", first).then(
+                        () => toast(`Back to the previous ${first.length} spaces.`),
+                        failed,
+                      )
+                  : undefined,
+              );
               close();
             } catch (e) {
               failed(e);

@@ -24,6 +24,8 @@ export type Profile = {
   vehicle: string;
   preference: string;
   role: string;
+  /** 1 when signing in also needs a code from an app. */
+  factor?: number;
 };
 export type Shape = { id: string; poly: number[][]; type: string };
 export type Snapshot = {
@@ -41,6 +43,7 @@ export type Snapshot = {
   minutes: number;
   defaultMinutes: number;
   config: Config;
+  flags?: Record<string, boolean>;
   code: string;
   now: number;
   until: number;

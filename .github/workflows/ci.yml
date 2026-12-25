@@ -2,17 +2,22 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
 
+# A newer push to the same branch replaces the older run. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   python:
     name: Python 3.13 (pytest)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17
@@ -30,8 +35,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          lfs: true
           persist-credentials: false
+      # Models and recordings (72 MB) come from the cache, to spare the monthly LFS quota.
+      - run: git lfs ls-files -l | sort > .git/lfs-files
+      - uses: actions/cache@v4
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.git/lfs-files') }}
+      - run: git lfs pull
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -41,6 +52,10 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt -r backend/requirements.txt
+      - name: Install the PostgreSQL 17 client for the backup test
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
       - name: Build dashboards for integration tests
         run: npm ci --prefix frontend && npm run build --prefix frontend
       - name: Run tests
@@ -49,11 +64,14 @@ jobs:
   frontend:
     name: Node 24 (typecheck, lint, build)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -69,3 +87,51 @@ jobs:
         run: npx oxlint src
       - name: Build
         run: npm run build
+
+  browser:
+    name: Browser workflows and accessibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Models and recordings (72 MB) come from the cache, to spare the monthly LFS quota.
+      - run: git lfs ls-files -l | sort > .git/lfs-files
+      - uses: actions/cache@v4
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.git/lfs-files') }}
+      - run: git lfs pull
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt -r backend/requirements.txt
+      - run: npm ci && npm run build && npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npx playwright test --project dashboards --project console
+        working-directory: frontend
+
+  audit:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: npm audit --prefix frontend --package-lock-only --audit-level=moderate
+      # CVE-2026-137940: Pillow's ImageMath, which nothing here calls. No fixed release yet;
+      # remove the exception when there is one. See docs/PRODUCTION-AUDIT.md.
+      - run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt -r backend/requirements.txt --ignore-vuln CVE-2026-137940

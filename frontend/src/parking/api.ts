@@ -38,7 +38,31 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
+/** Turns the service's list of rejected fields into a sentence. */
+function rejected(detail: unknown) {
+  const first = Array.isArray(detail) && detail[0];
+  if (!first?.msg) return "Check the details and try again.";
+  const field = String(first.loc?.at(-1) ?? "")
+    .replace(/([A-Z])/g, " $1")
+    .toLowerCase();
+  const name = field && field[0].toUpperCase() + field.slice(1);
+  return `${name}: ${first.msg[0].toLowerCase()}${first.msg.slice(1)}.`;
+}
+
+/** Reading twice is harmless, so a dropped connection or a waking server gets two more tries.
+    Changes are never repeated: the first one may have worked. */
 export async function api(path: string, body?: object, signal?: AbortSignal) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call(path, body, signal);
+    } catch (e) {
+      const passing = e instanceof ApiError && [0, 502, 503, 504].includes(e.status);
+      if (body || signal || !passing || attempt === 2) throw e;
+      await new Promise((r) => setTimeout(r, 400 * 3 ** attempt));
+    }
+  }
+}
+async function call(path: string, body?: object, signal?: AbortSignal) {
   const form = body instanceof FormData;
   let res: Response;
   try {
@@ -62,7 +86,7 @@ export async function api(path: string, body?: object, signal?: AbortSignal) {
     throw new ApiError(
       typeof err.detail === "string"
         ? err.detail
-        : "Check the details and try again.",
+        : rejected(err.detail),
       res.status,
     );
   }

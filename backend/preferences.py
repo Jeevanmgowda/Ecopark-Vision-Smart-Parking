@@ -7,6 +7,7 @@ import time
 
 from pydantic import BaseModel, Field
 
+from . import monitor, twofactor
 from .parking import require
 
 
@@ -42,9 +43,29 @@ def initialize(store):
       email TEXT PRIMARY KEY, digest TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS recovery(
       email TEXT PRIMARY KEY, digest TEXT NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS throttle(
+      id TEXT PRIMARY KEY, until INTEGER NOT NULL, count INTEGER NOT NULL);
     """)
+    twofactor.initialize(store)
+    monitor.initialize(store)
     rows = store.rows("SELECT value FROM preferences WHERE id=1")
     return Preferences.model_validate_json(rows[0]["value"]) if rows else Preferences()
+
+
+def throttle(store, key, most, seconds):
+    """Count an attempt for every instance, in its own transaction so a refusal still counts."""
+    now = int(time.time())
+    end = (now // seconds + 1) * seconds
+    digest = hashlib.sha256(f"{key}|{end}".encode()).hexdigest()
+    with store.transaction():
+        store.db.execute("DELETE FROM throttle WHERE until<=?", (now,))
+        count = store.db.execute(
+            """INSERT INTO throttle VALUES(?,?,1) ON CONFLICT(id)
+            DO UPDATE SET count=throttle.count+1 RETURNING count""",
+            (digest, end),
+        ).fetchone()["count"]
+    wait = "a minute" if seconds <= 60 else f"{seconds // 60} minutes"
+    require(count <= most, f"Too many attempts. Try again in {wait}.", 429)
 
 
 def replace_password(store, email, password):
@@ -125,3 +146,5 @@ def redeem(store, email, code, password):
     )
     require(used.rowcount == 1, "Invalid, expired or already used recovery code.", 400)
     replace_password(store, email, password)
+    # Whoever holds a recovery key or an administrator's code may have lost the phone too.
+    twofactor.remove(store, email)

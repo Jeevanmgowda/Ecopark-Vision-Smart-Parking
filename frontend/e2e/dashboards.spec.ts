@@ -1,5 +1,7 @@
+import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import AxeBuilder from '@axe-core/playwright'
 import { chromium, expect, test, type Browser, type Page } from '@playwright/test'
 
 /* The parking dashboards against the real service and an empty database. */
@@ -222,3 +224,88 @@ test('a blocked webcam says how to allow it', async ({ page }) => {
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Camera access is blocked')
 })
+
+/** What an authenticator app shows for this key. */
+function appCode(secret: string, step: number) {
+  const bits = [...secret].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('')
+  const key = Buffer.from(bits.match(/.{8}/g)!.map(b => parseInt(b, 2)))
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(step))
+  const mac = createHmac('sha1', key).update(counter).digest()
+  return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0')
+}
+
+test('a driver undoes a cancelled reservation', async ({ browser }) => {
+  const page = await reserve(browser)
+  const bay = await page.locator('.ticket .bayid').innerText()
+  await page.getByRole('button', { name: 'Cancel reservation' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel reservation' }).click()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.locator('.ticket .bayid')).toHaveText(bay)
+  await page.getByRole('button', { name: 'Cancel reservation' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel reservation' }).click()
+  await expect(page.locator('.ticket')).toHaveCount(0)
+})
+
+test('settings can be put back, and an account can ask for a code at sign-in', async ({ page }) => {
+  await signIn(page, '/admin?lot=demo#Settings')
+  const name = page.getByLabel('Parking facility name')
+  const before = await name.inputValue()
+  await name.fill('Undo test')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByText('The previous settings are back.')).toBeVisible()
+  await expect(name).toHaveValue(before)
+
+  await page.getByRole('button', { name: 'System health' }).click()
+  await expect(page.getByRole('heading', { name: 'Recent errors' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Security', exact: true }).click()
+  const card = page.locator('section.card', { has: page.getByRole('heading', { name: 'Two-step sign-in' }) })
+  await card.getByLabel('Confirm your password').fill(adminPassword())
+  await card.getByRole('button', { name: 'Set up two-step sign-in' }).click()
+  const secret = (await card.locator('code.token').innerText()).replaceAll(' ', '')
+  const step = Math.floor(Date.now() / 30_000)
+  await card.getByLabel('6-digit code').fill(appCode(secret, step - 1))
+  await card.getByRole('button', { name: 'Turn on' }).click()
+  await expect(card.getByRole('button', { name: 'Turn off two-step sign-in' })).toBeVisible()
+
+  await page.context().clearCookies()
+  await signIn(page, '/admin?lot=demo#Settings')
+  await expect(page.getByText('Password accepted.')).toBeVisible()
+  await page.getByLabel('6-digit code').fill(appCode(secret, step))
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('button', { name: 'Security', exact: true }).click()
+  await card.getByLabel('Confirm your password').fill(adminPassword())
+  await card.getByLabel('6-digit code').fill(appCode(secret, step + 1))
+  await card.getByRole('button', { name: 'Turn off two-step sign-in' }).click()
+  await expect(card.getByRole('button', { name: 'Set up two-step sign-in' })).toBeVisible()
+})
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(`pages meet WCAG 2.1 AA in the ${colorScheme} theme`, async ({ browser }) => {
+    test.setTimeout(90_000)
+    const page = await (await browser.newContext({ colorScheme, reducedMotion: 'reduce' })).newPage()
+    const problems: string[] = []
+    const check = async (where: string) => {
+      const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      problems.push(...violations.map(v => `${where}: ${v.id} at ${v.nodes.slice(0, 3).map(n => n.target).join(' | ')}`))
+    }
+    for (const path of ['/', '/driver?lot=demo', '/driver?lot=demo#account', '/display?lot=demo', '/staff']) {
+      await page.goto(path)
+      await expect(page.locator('h1').first()).toBeAttached()
+      await check(path)
+    }
+    await signIn(page, '/admin?lot=demo')
+    for (const section of ['Overview', 'Simulator', 'Camera', 'Reservations', 'Reports', 'Emissions', 'Settings']) {
+      await page.goto('/admin?lot=demo#' + section)
+      await page.waitForTimeout(700)
+      await check(section)
+    }
+    for (const tab of ['Reservations', 'Team', 'Security', 'Database', 'System health', 'Appearance']) {
+      await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: tab }).click()
+      await page.waitForTimeout(300)
+      await check('Settings, ' + tab)
+    }
+    expect(problems).toEqual([])
+  })

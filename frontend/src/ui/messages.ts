@@ -1,6 +1,13 @@
 import type { ReactNode } from "react";
 
-export type ToastItem = { id: number; text: string; bad: boolean };
+export type Tone = "good" | "warn" | "bad";
+export type ToastItem = {
+  id: number;
+  text: string;
+  tone: Tone;
+  /** Reverses what was just done. */
+  undo?: () => unknown;
+};
 export type Question = {
   title: string;
   body: ReactNode;
@@ -31,16 +38,23 @@ export const feedback = {
     update({ toasts: state.toasts.filter((t) => t.id !== id) }),
 };
 
-/** Announce a result. Errors stay until dismissed or replaced. */
-export function toast(text: string, bad = false) {
+/** Announce a result. Errors, and results that can be undone, stay longer. */
+export function toast(
+  text: string,
+  bad: boolean | "warn" = false,
+  undo?: () => unknown,
+) {
+  const tone: Tone = bad === "warn" ? "warn" : bad ? "bad" : "good";
   const id = ++next;
+  // The same news can arrive twice, from the action and from the next refresh.
+  undo ??= state.toasts.find((t) => t.text === text)?.undo;
   update({
     toasts: [
-      ...state.toasts.filter((t) => t.text !== text && t.bad === bad).slice(-1),
-      { id, text, bad },
+      ...state.toasts.filter((t) => t.text !== text && t.tone === tone).slice(-1),
+      { id, text, tone, undo },
     ],
   });
-  setTimeout(() => feedback.dismiss(id), bad ? 9000 : 4500);
+  setTimeout(() => feedback.dismiss(id), tone === "good" && !undo ? 4500 : 9000);
 }
 
 /** Ask before something that is hard to undo. */

@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
@@ -36,10 +37,23 @@ def video_signature(header, suffix):
     return suffix in (".mkv", ".webm") and header[:4] == bytes.fromhex("1a45dfa3")
 
 
+def cache_policy(path, status):
+    """Build files carry a content hash in their name, so browsers and the CDN keep them."""
+    if path.startswith("/local/") or status not in (200, 206, 304):
+        return "no-store"
+    if re.fullmatch(r"/assets/[\w.-]+-[\w-]{8}\.\w+", path):
+        return "public, max-age=31536000, s-maxage=31536000, immutable"
+    if path.startswith("/replays/"):
+        return "public, max-age=3600, s-maxage=86400"
+    return "public, max-age=300" if path.startswith("/assets/") else "no-cache"
+
+
 def browser_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     response.headers["Permissions-Policy"] = (
         "camera=(self), microphone=(), geolocation=(self)"
     )

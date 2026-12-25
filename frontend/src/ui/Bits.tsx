@@ -128,3 +128,23 @@ export function SecretInput(props: ComponentProps<"input">) {
     </span>
   );
 }
+
+/** The six digits an authenticator app shows. */
+export function CodeInput({ autoFocus }: { autoFocus?: boolean }) {
+  return (
+    <label className="field">
+      6-digit code
+      <input
+        className="input"
+        name="code"
+        required
+        autoFocus={autoFocus}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        pattern="\s*\d{3}\s*\d{3}\s*"
+        title="Six digits from your authenticator app"
+        maxLength={9}
+      />
+    </label>
+  );
+}

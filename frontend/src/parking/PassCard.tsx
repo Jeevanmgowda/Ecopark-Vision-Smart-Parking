@@ -4,7 +4,7 @@ import { Clock3, Maximize2 } from "lucide-react";
 import { StatusBadge } from "../ui/Bits";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
-import { ask } from "../ui/messages";
+import { ask, toast } from "../ui/messages";
 import { countdown, lot, lots } from "./api";
 import Scanner from "./Scanner";
 import type { Action, Pass, Snapshot } from "./types";
@@ -157,7 +157,14 @@ export default function PassCard({
                   danger: true,
                 })
               )
-                if (await act("cancel")) window.scrollTo({ top: 0 });
+                if (await act("cancel")) {
+                  window.scrollTo({ top: 0 });
+                  const bay = b.bay;
+                  if (bay)
+                    toast("Your reservation has ended.", false, async () => {
+                      if (await act("reserve", bay)) toast(`${bay} is reserved for you again.`);
+                    });
+                }
             }}
           >
             Cancel reservation

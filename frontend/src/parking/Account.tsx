@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { ArrowLeft, KeyRound, LogOut } from "lucide-react";
-import { SecretInput } from "../ui/Bits";
+import { CodeInput, SecretInput } from "../ui/Bits";
 import { Button } from "../ui/Button";
 import { ThemeSwitcher } from "../ui/ThemeSwitcher";
 import { toast } from "../ui/messages";
 import { admin, hosted, route } from "./api";
 import { Appearance, Password } from "./Preferences";
+import TwoStep from "./TwoStep";
 import type { Attempt, Snapshot } from "./types";
 
 const invite = route === "/admin";
@@ -32,6 +33,7 @@ export default function Account({
   const [security, secure] = useState(false);
   const [err, fail] = useState("");
   const [busy, wait] = useState(false);
+  const [second, need] = useState(false);
   const p = s.profile;
 
   if (security)
@@ -44,6 +46,12 @@ export default function Account({
         </div>
         <h3>{p ? "Password and sessions" : "Reset your password"}</h3>
         <Password mode={p ? "change" : "reset"} />
+        {p && (p.factor || s.flags?.two_factor) && (
+          <>
+            <h3>Two-step sign-in</h3>
+            <TwoStep on={!!p.factor} admin={s.role === "admin"} />
+          </>
+        )}
       </div>
     );
 
@@ -62,6 +70,7 @@ export default function Account({
       fields,
     );
     wait(false);
+    if (r.status === 428 && !second) return need(true);
     if (!r.ok) return fail(r.message);
     if (admin && !p && !signup) return location.reload();
     if (p) toast("Account saved.");
@@ -165,6 +174,14 @@ export default function Account({
             </label>
           </>
         )}
+        {second && !signup && !p && (
+          <>
+            <p className="notice" role="status">
+              Password accepted. Enter the code from your authenticator app.
+            </p>
+            <CodeInput autoFocus />
+          </>
+        )}
         {err && (
           <p className="notice bad" role="alert">
             {err}
@@ -173,11 +190,12 @@ export default function Account({
         <Button type="submit" busy={busy}>
           {p ? "Save changes" : signup ? "Create account" : "Sign in"}
         </Button>
-        {!p && (!admin || invite) && (
+        {!p && (!admin || invite) && (invite || s.flags?.registration !== false) && (
           <Button
             variant="ghost"
             onClick={() => {
               fail("");
+              need(false);
               set(!signup);
             }}
           >

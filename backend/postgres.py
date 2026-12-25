@@ -15,6 +15,8 @@ import psycopg
 from dotenv import dotenv_values
 from psycopg.rows import dict_row
 
+from . import monitor
+
 
 def configured_url():
     key = "ECOPARK_DATABASE_URL"
@@ -146,6 +148,22 @@ class Postgres:
                 return self.conn.execute(sql, args)
         except psycopg.IntegrityError:
             raise sqlite3.IntegrityError("Record conflict") from None
+
+    def lock_down(self):
+        """Deny every other database role. The owner, which this service uses, is unaffected."""
+        try:
+            with self.transaction(schema=True):
+                self.conn.execute("""
+                DO $$ DECLARE t record; BEGIN
+                  PERFORM set_config('lock_timeout', '3s', true);
+                  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname='ecopark'
+                    AND tableowner=current_user AND NOT rowsecurity LOOP
+                    EXECUTE format('ALTER TABLE ecopark.%I ENABLE ROW LEVEL SECURITY', t.tablename);
+                  END LOOP;
+                END $$""")
+        except psycopg.Error as exc:
+            # Another release may be using the tables. The next start tries again.
+            monitor.log("row_security_pending", "warning", kind=type(exc).__name__)
 
     def executescript(self, sql):
         with self.transaction(schema=True):

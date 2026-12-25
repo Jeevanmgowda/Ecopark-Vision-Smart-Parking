@@ -3,6 +3,9 @@ import { Metric, Metrics, SecretInput } from "../ui/Bits";
 import { Button } from "../ui/Button";
 import { ThemeSwitcher } from "../ui/ThemeSwitcher";
 import { ask, toast } from "../ui/messages";
+import { api } from "./api";
+import Health from "./Health";
+import TwoStep from "./TwoStep";
 import {
   Database,
   KeyRound,
@@ -10,6 +13,7 @@ import {
   UsersRound,
   BellRing,
   LockKeyhole,
+  Activity,
   Archive,
   Monitor,
   Palette,
@@ -34,21 +38,6 @@ type DbInfo = {
   checked: number;
 };
 
-async function request(path: string, body?: object) {
-  const res = await fetch("/local/" + path, {
-    method: body ? "POST" : "GET",
-    headers: { "X-Eco": "1", "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json();
-  if (!res.ok)
-    throw Error(
-      typeof data.detail === "string"
-        ? data.detail
-        : "Review all required fields and limits.",
-    );
-  return data;
-}
 export function Password({
   mode,
   email,
@@ -79,7 +68,7 @@ export function Password({
           code("");
           lock(true);
           try {
-            const r = await request("security", {
+            const r = await api("security", {
               action: mode,
               email: email || fields.email,
               current: fields.current,
@@ -176,7 +165,7 @@ export function Password({
           variant="ghost"
           onClick={async () => {
             try {
-              set((await request("security", { action: "sessions" })).message);
+              set((await api("security", { action: "sessions" })).message);
               fail(false);
             } catch (e) {
               fail(true);
@@ -220,7 +209,7 @@ function AdminCodes({ invite = false }: { invite?: boolean }) {
         lock(true);
         set("");
         try {
-          const r = await request("security", {
+          const r = await api("security", {
             action: invite ? "invite" : "backup",
             ...fields,
           });
@@ -276,7 +265,7 @@ function Storage() {
   const [msg, set] = useState("");
   async function check() {
     try {
-      show(await request("database"));
+      show(await api("database"));
       set("");
     } catch (e) {
       set((e as Error).message);
@@ -285,7 +274,7 @@ function Storage() {
   }
   useEffect(() => {
     let active = true;
-    request("database").then(
+    api("database").then(
       (data) => {
         if (active) show(data);
       },
@@ -344,7 +333,7 @@ function Storage() {
             <Button
               onClick={async () => {
                 try {
-                  toast("Saved " + (await request("backup", {})).file);
+                  toast("Saved " + (await api("backup", {})).file);
                 } catch (e) {
                   toast((e as Error).message, true);
                 }
@@ -392,6 +381,7 @@ const sections = [
   ["Team", UsersRound],
   ["Security", LockKeyhole],
   ["Database", Database],
+  ["System health", Activity],
   ["Appearance", Palette],
 ] as const;
 
@@ -510,13 +500,17 @@ export function Settings({
   minutes,
   staff,
   role,
+  factor,
 }: {
   config: Config;
   minutes: number;
   staff: { email: string; role: string; name: string }[];
   role: (v: string, email: string) => unknown;
+  /** Whether two-step sign-in is on, or undefined where it is not offered. */
+  factor?: boolean;
 }) {
   const [page, tab] = useState<string>("General");
+  const [form, again] = useState(0);
   const [msg, set] = useState("");
   const [busy, lock] = useState(false);
   const change = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -531,8 +525,17 @@ export function Settings({
     set("");
     lock(true);
     try {
-      await request("settings", payload);
-      toast("Changes saved.");
+      await api("settings", payload);
+      const before = { ...config, minutes };
+      toast("Changes saved.", false, async () => {
+        try {
+          await api("settings", before);
+          again((n) => n + 1);
+          toast("The previous settings are back.");
+        } catch (e) {
+          toast((e as Error).message, true);
+        }
+      });
     } catch (e) {
       set((e as Error).message);
     } finally {
@@ -560,6 +563,8 @@ export function Settings({
       <div className="stack">
         {page === "Database" ? (
           <Storage />
+        ) : page === "System health" ? (
+          <Health />
         ) : page === "Appearance" ? (
           <section className="card stack">
             <h2>Appearance</h2>
@@ -573,12 +578,18 @@ export function Settings({
               <h2>Change your password</h2>
               <Password mode="change" />
             </section>
+            {factor !== undefined && (
+              <section className="card stack">
+                <h2>Two-step sign-in</h2>
+                <TwoStep on={factor} admin />
+              </section>
+            )}
             <AdminCodes />
           </>
         ) : page === "Team" ? (
           <Team staff={staff} role={role} />
         ) : (
-          <form className="card stack" onSubmit={change} key={page}>
+          <form className="card stack" onSubmit={change} key={page + form}>
             <h2>{page}</h2>
             {page === "General" && (
               <label className="field">

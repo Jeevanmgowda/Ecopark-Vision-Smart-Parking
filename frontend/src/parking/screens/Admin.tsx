@@ -362,6 +362,7 @@ export default function Admin({
                 config={s.config}
                 minutes={s.defaultMinutes}
                 staff={s.staff}
+                factor={s.profile?.factor || s.flags?.two_factor ? !!s.profile?.factor : undefined}
                 role={async (v, email) => {
                   if (await act("staff", v, { email }))
                     toast("Access changed for " + email + ".");

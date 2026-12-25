@@ -1,0 +1,31 @@
+name: Check the live site
+
+# Runs after Vercel reports a finished production deployment.
+on:
+  deployment_status:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  smoke:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+      startsWith(github.event.deployment_status.environment, 'Production'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITE: https://ecopark-vision-smart-parking.vercel.app
+    steps:
+      - name: Database, simulator and models answer
+        run: curl -fsS --retry 8 --retry-delay 5 --retry-all-errors "$SITE/local/ready"
+      - name: Pages load with their security headers
+        run: |
+          for page in / /driver /admin /staff /display; do
+            curl -fsS -D headers.txt -o /dev/null "$SITE$page"
+            grep -qi '^content-security-policy:' headers.txt
+            grep -qi '^strict-transport-security:' headers.txt
+          done
+      - name: Administrator data stays private
+        run: test "$(curl -s -o /dev/null -w '%{http_code}' "$SITE/local/errors")" = 403

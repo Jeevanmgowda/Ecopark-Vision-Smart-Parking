@@ -4,6 +4,7 @@ import getpass
 import sys
 from pathlib import Path
 
+from backend import twofactor
 from backend.parking import Parking
 from backend.preferences import initialize, replace_password
 from ecopark import path
@@ -26,8 +27,9 @@ def main():
     initialize(store)
     with store.transaction():
         replace_password(store, "admin", password)
+        twofactor.remove(store, "admin")
     store.db.close()
-    print("Administrator password updated. Previous sessions are signed out.")
+    print("Administrator password updated. Previous sessions are signed out and two-step sign-in is off.")
 
 
 if __name__ == "__main__":

@@ -851,6 +851,9 @@ dialog.drawer[open] {
 .toast.bad > svg {
   color: #fca5a5;
 }
+.toast.warn > svg {
+  color: #fcd34d;
+}
 .toast button {
   display: grid;
   place-items: center;
@@ -865,6 +868,15 @@ dialog.drawer[open] {
 }
 .toast button svg {
   width: 17px;
+}
+.toast button.undo {
+  width: auto;
+  padding: 0 12px;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Charts */

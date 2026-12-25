@@ -211,7 +211,7 @@ class Shared:
                 self.capture()
                 time.sleep(max(0.005, self.due - time.time()))
             except Exception as exc:  # keep serving the last frame; retry shortly
-                print("Camera capture failed:", type(exc).__name__, flush=True)
+                self.site.report("camera", exc)
                 time.sleep(1)
 
     def capture(self, lot=None):

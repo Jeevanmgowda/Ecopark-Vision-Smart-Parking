@@ -10,6 +10,8 @@ On the [Vercel deployment](https://ecopark-vision-smart-parking.vercel.app/admin
 
 [Security review and hosting checklist](docs/SECURITY-REVIEW.md) · Read the network camera policy and display sign-in requirements before enabling network access.
 
+[Running it in production](docs/OPERATIONS.md) · Environment variables, release checklist, health checks, backups and rollback. The findings behind them are in the [production audit](docs/PRODUCTION-AUDIT.md).
+
 ## Original ParkSense AI cloud application
 
 **EVS Project #38**  ·  PO2, PO3, PO5, PO10  ·  **SDG 11** (Sustainable Cities) · **SDG 13** (Climate Action)
