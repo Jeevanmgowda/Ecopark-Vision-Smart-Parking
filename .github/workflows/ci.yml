@@ -81,6 +81,9 @@ jobs:
         run: npm ci
       - name: Unit tests
         run: npm test
+      - name: Signed alert test
+        working-directory: .
+        run: node --test supabase/functions/notify-alert/verify.test.ts
       - name: Typecheck
         run: npx tsc -b
       - name: Lint

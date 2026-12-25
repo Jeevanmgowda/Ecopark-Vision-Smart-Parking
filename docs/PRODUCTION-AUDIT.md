@@ -46,7 +46,8 @@ Measured on one 4-core machine with local PostgreSQL 16 and 200,000 occupancy sa
 | Suite | Result |
 | --- | --- |
 | Python, on SQLite and PostgreSQL | 96 passed, 1 skipped |
-| Frontend unit tests | 22 passed |
+| Frontend unit tests | 21 passed |
+| Signed alert check | 1 passed |
 | Browser, desktop and phone sizes | 22 passed |
 | axe, WCAG 2.1 A and AA, light and dark | No violations on the 18 dashboard views scanned |
 

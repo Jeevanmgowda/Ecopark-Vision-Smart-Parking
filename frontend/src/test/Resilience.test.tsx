@@ -1,6 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { sign, verify } from '../../../supabase/functions/notify-alert/verify'
 import { api } from '../parking/api'
 import { ErrorBoundary } from '../ui/ErrorBoundary'
 import { Feedback } from '../ui/Feedback'
@@ -41,18 +40,5 @@ describe('Failures and undo', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo', hidden: true }))
     expect(undo).toHaveBeenCalledOnce()
     expect(screen.queryByText('Saved.')).toBeNull()
-  })
-})
-
-describe('Signed alerts', () => {
-  it('accepts a request once, and refuses changes, age and a missing secret', async () => {
-    const now = 1_800_000_000, at = String(now), body = '{"kind":"full"}'
-    const mac = await sign('secret', at, body)
-    expect(await verify('secret', at, mac, body + ' ', now)).toBe(false)
-    expect(await verify('other', at, mac, body, now)).toBe(false)
-    expect(await verify('', at, await sign('x', at, body), body, now)).toBe(false)
-    expect(await verify('secret', at, mac, body, now + 301)).toBe(false)
-    expect(await verify('secret', at, mac, body, now)).toBe(true)
-    expect(await verify('secret', at, mac, body, now)).toBe(false)
   })
 })
