@@ -8,6 +8,8 @@ updates:
     directories: ["/", "/backend"]
     schedule: { interval: monthly }
     groups: { pip: { patterns: ["*"], update-types: [minor, patch] } }
+    # The trained models only load with the pinned release. Retrain them, then raise it by hand.
+    ignore: [{ dependency-name: scikit-learn }]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }

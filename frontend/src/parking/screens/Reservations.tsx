@@ -193,10 +193,9 @@ type Check = {
   text: string;
 };
 
-function outcome(r: Awaited<ReturnType<Attempt>>, before: Pass[]) {
+function outcome(r: Awaited<ReturnType<Attempt>>) {
   if (r.ok) {
-    const was = new Map(before.map((b) => [b.id, b.checked]));
-    const b = r.data?.active?.find((x) => x.checked && !was.get(x.id));
+    const b = r.pass;
     return {
       tone: "good" as const,
       title: b ? `Valid. Send them to ${b.bay}` : "Valid pass",
@@ -271,7 +270,7 @@ export function Verifier({ s, attempt }: { s: Snapshot; attempt: Attempt }) {
           const r = await attempt("redeem", v);
           wait(false);
           add((old) => [
-            { key: Date.now(), at: Date.now() / 1000, ...outcome(r, s.active) },
+            { key: Date.now(), at: Date.now() / 1000, ...outcome(r) },
             ...old.slice(0, 5),
           ]);
         }}

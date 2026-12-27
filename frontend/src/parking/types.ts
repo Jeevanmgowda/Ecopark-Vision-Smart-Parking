@@ -73,8 +73,17 @@ export type Snapshot = {
     accuracy: Record<string, { accuracy: number }>;
   };
 };
-/** `message` says why it failed; status 0 means the service was not reached. */
-export type Result = { ok: boolean; message: string; data?: Snapshot; status: number };
+/**
+ * `message` says why it failed; status 0 means the service was not reached.
+ * `pass` is the one an attendant just checked in.
+ */
+export type Result = {
+  ok: boolean;
+  message: string;
+  data?: Snapshot;
+  status: number;
+  pass?: Pick<Pass, "id" | "bay">;
+};
 export type Attempt = (
   action: string,
   value?: string,

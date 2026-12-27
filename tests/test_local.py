@@ -53,7 +53,8 @@ def test_local_service(monkeypatch, tmp_path):
         ).is_success
         assert not snapshot()["booking"]
         assert act("reserve", snapshot()["free"][0]).is_success
-        key = snapshot()["booking"]["pass"]
+        booking = snapshot()["booking"]
+        key = booking["pass"]
         assert act("redeem", key).status_code == 403
         assert act("logout").is_success
         c.cookies.set("eco", guest)
@@ -76,7 +77,9 @@ def test_local_service(monkeypatch, tmp_path):
         wrong = act("redeem", key, lot="replay")
         assert wrong.status_code == 409 and "Demo lot" in wrong.json()["detail"]
         assert "not an EcoPark pass" in act("redeem", "nonsense").json()["detail"]
-        assert act("redeem", key).is_success
+        redeemed = act("redeem", key)
+        assert redeemed.is_success
+        assert redeemed.json()["pass"] == {"id": booking["id"], "bay": booking["bay"]}
         assert act("redeem", key).status_code == 409
         assert act("weather", "rain").is_success
         assert c.get("/local/animation").json()["weather"] == "rain"

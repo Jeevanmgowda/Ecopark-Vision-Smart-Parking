@@ -5,8 +5,10 @@
 | | Where | Database |
 | --- | --- | --- |
 | Development | `Start-EcoPark.cmd`, port 8077 | SQLite in the local application folder |
-| Staging | Vercel preview of any branch | Disposable SQLite. Production credentials are dropped at startup |
+| Staging | Vercel preview, when turned on (see below) | Disposable SQLite. Production credentials are dropped at startup |
 | Production | Vercel deployment of `main` | Neon PostgreSQL, schema `ecopark` |
+
+Only `main` deploys. Each deployment stores a container image of its own, and branch previews filled the plan's image storage. For a preview of one branch, add `"branch-name": true` to `git.deploymentEnabled` in `vercel.json` on that branch, and take it out before merging.
 
 A preview starts empty and forgets everything when it stops. It has a random administrator password that nobody can read, unless `ECOPARK_ADMIN_ROTATION` is set for the Preview environment. Use a value made for staging only, never the production one.
 
@@ -40,7 +42,7 @@ The service checks these at startup and refuses to start on a bad value. The mes
 ## Release checklist
 
 1. CI is green on the branch: Python, frontend, browser and vulnerability jobs.
-2. Open the branch preview. Check `/local/ready` and click through driver, admin, staff and entrance pages.
+2. Run the branch locally (or turn on its preview, see above). Check `/local/ready` and click through driver, admin, staff and entrance pages.
 3. Take a backup (below).
 4. Merge to `main`. Vercel builds and deploys it.
 5. The "Check the live site" workflow starts with every push to `main`, waits up to 20 minutes for that commit to go live, then checks the site. It must be green.

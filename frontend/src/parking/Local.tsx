@@ -131,8 +131,9 @@ function Dashboards() {
 
   const attempt: Attempt = useCallback(
     async (action, value = "", extra = {}): Promise<Result> => {
+      let done: { pass?: Result["pass"] };
       try {
-        await api("action", { action, value, lot, ...extra });
+        done = await api("action", { action, value, lot, ...extra });
       } catch (e) {
         void refresh();
         return {
@@ -141,7 +142,7 @@ function Dashboards() {
           status: e instanceof ApiError ? e.status : 0,
         };
       }
-      return { ok: true, message: "", status: 200, data: await refresh() };
+      return { ok: true, message: "", status: 200, data: await refresh(), pass: done.pass };
     },
     [refresh],
   );

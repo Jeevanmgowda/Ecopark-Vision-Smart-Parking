@@ -203,6 +203,8 @@ class Parking:
             )
             self.db.execute("UPDATE bookings SET checked=? WHERE id=?", (now, b["id"]))
             self.change(b, "checked", now)
+            if action == "redeem":
+                return {"id": b["id"], "bay": b["bay"]}
         elif (
             action == "cancel" and state not in ("checked", "parked")
         ) or action == "release":

@@ -890,7 +890,7 @@ def action(body: Action, request: Request, response: Response):
             if a == "redeem" and role in ("admin", "staff"):
                 site.store.identify(lot, v)
             require(data["fresh"] or a in ("cancel", "release"), "Feed unavailable.")
-            site.store.act(
+            checked = site.store.act(
                 lot,
                 owner,
                 a,
@@ -902,6 +902,8 @@ def action(body: Action, request: Request, response: Response):
                 site.accepts(v, now),
             )
             site.snapshot(lot, owner, role, now)
+            if checked:
+                return {"ok": True, "pass": checked}
         else:
             gate(request)
             if a == "minutes":
