@@ -381,6 +381,12 @@ export default function Emissions({ lot }: { lot: string }) {
           <Metric key={label} label={label} value={value} note={note} />
         ))}
       </Metrics>
+      {lot === "replay" && (
+        <p className="notice" role="note">
+          Do not read these totals as real savings. Camera replays play recorded
+          days faster than real time, so far more cars arrive than in a real day.
+        </p>
+      )}
       <p className="muted">
         Arrivals are measured. Search time, fuel and CO₂ are modelled from them
         with the assumptions at the end of this page.
@@ -502,8 +508,6 @@ export default function Emissions({ lot }: { lot: string }) {
           These figures are modelled, not measured from exhausts. They assume
           every arriving driver follows the guidance and burns fuel.
           {lot === "demo" && " Demo lot traffic is simulated."}
-          {lot === "replay" &&
-            " Camera replays play recorded days faster than real time, so their totals do not describe a real day."}
         </p>
         <div className="table-wrap" tabIndex={0} role="region" aria-label="Table">
           <table className="tbl">
