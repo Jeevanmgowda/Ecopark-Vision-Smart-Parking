@@ -228,13 +228,20 @@ function LayoutEditor({
 
 export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
   const [kind, set] = useState("video");
-  const [v, value] = useState(
-    s.videos.find((x) => x.startsWith("camera_demo")) || s.videos[0] || "",
-  );
+  // Nothing picked yet: the menu shows the recording that is playing.
+  const [picked, value] = useState<string>();
   const [err, msg] = useState("");
   const [busy, wait] = useState("");
   const [editing, edit] = useState(false);
   const feed = s.feed;
+  const playing =
+    s.videos.find((x) => x === feed?.source.name) ||
+    s.videos.find((x) => x.startsWith("camera_demo")) ||
+    s.videos[0];
+  const v =
+    picked ??
+    ({ video: playing, webcam: "0", dataset: "UFPR04" } as Record<string, string>)[kind] ??
+    "";
   const ready = feed?.frame_size;
   const webcam = useWebcam();
   useEffect(resumeWebcam, []);
@@ -391,14 +398,7 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
               value={kind}
               onChange={(e) => {
                 set(e.target.value);
-                value(
-                  (
-                    { webcam: "0", video: s.videos[0], dataset: "UFPR04" } as Record<
-                      string,
-                      string
-                    >
-                  )[e.target.value] || "",
-                );
+                value(undefined);
               }}
             >
               {Object.entries(kinds).map(([k, name]) => (
