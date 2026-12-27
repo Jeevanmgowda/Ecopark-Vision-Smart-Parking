@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       # Models and recordings (72 MB) come from the cache, to spare the monthly LFS quota.
       - run: git lfs ls-files -l | sort > .git/lfs-files
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .git/lfs
           key: lfs-${{ hashFiles('.git/lfs-files') }}
@@ -101,7 +101,7 @@ jobs:
           persist-credentials: false
       # Models and recordings (72 MB) come from the cache, to spare the monthly LFS quota.
       - run: git lfs ls-files -l | sort > .git/lfs-files
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .git/lfs
           key: lfs-${{ hashFiles('.git/lfs-files') }}
