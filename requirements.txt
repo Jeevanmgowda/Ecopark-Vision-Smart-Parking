@@ -8,7 +8,7 @@ scikit-learn==1.9.1
 scikit-image>=0.24
 joblib>=1.4
 tqdm>=4.66
-requests>=2.32
+requests>=2.34.2
 pytest>=8.0
 # Optional (Model B - tiny CNN). Install with:
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu
