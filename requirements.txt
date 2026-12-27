@@ -2,7 +2,7 @@ filelock>=4.3.0
 setuptools>=84.1.0
 opencv-python>=4.10
 numpy>=1.26
-flask>=3.0
+flask>=3.1.3
 # Match the serialized demand and HOG models. Retrain both before changing this pin.
 scikit-learn==1.9.1
 scikit-image>=0.24
