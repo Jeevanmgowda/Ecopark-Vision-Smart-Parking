@@ -1,1 +1,4 @@
-{"framework":"container"}
+{
+  "framework": "container",
+  "git": { "deploymentEnabled": { "**": false, "main": true } }
+}
