@@ -1210,25 +1210,27 @@ details[open] summary::before {
   width: min(42vmin, 100%);
 }
 .gate-code h2 {
-  font-size: clamp(1.25rem, 3.4vmin, 2.8rem);
+  font-size: max(1.25rem, 5vmin);
 }
 .gate-code p {
   margin-block: 6px;
   color: var(--text-2);
-  font-size: clamp(1rem, 2.1vmin, 1.6rem);
+  font-size: max(1rem, 3.2vmin);
 }
 .gate-code b {
   display: block;
-  font-size: clamp(2.4rem, 8vmin, 6.4rem);
+  font-size: max(2.4rem, 10.5vmin);
   line-height: 1.2;
   letter-spacing: 0.06em;
 }
 .gate-code small {
-  font-size: clamp(0.9rem, 1.8vmin, 1.4rem);
+  font-size: max(0.9rem, 2.4vmin);
   font-variant-numeric: tabular-nums;
 }
 .gate-code .btn {
+  min-height: max(44px, 5.4vmin);
   margin-top: 14px;
+  font-size: max(15px, 2.2vmin);
 }
 @media (orientation: portrait) {
   .gate {
@@ -1254,18 +1256,6 @@ details[open] summary::before {
   }
   .gate-code .qr {
     width: 42vmin;
-  }
-  .gate-code h2 {
-    font-size: 5vmin;
-  }
-  .gate-code p {
-    font-size: 3.2vmin;
-  }
-  .gate-code b {
-    font-size: 10.5vmin;
-  }
-  .gate-code small {
-    font-size: 2.4vmin;
   }
 }
 @media (max-width: 640px) {
