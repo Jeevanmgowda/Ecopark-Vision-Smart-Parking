@@ -9,7 +9,7 @@ scikit-image>=0.26.0
 joblib>=1.6.0
 tqdm>=4.66
 requests>=2.34.2
-pytest>=8.0
+pytest>=9.2.0
 # Optional (Model B - tiny CNN). Install with:
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu
 #   pip install onnx
