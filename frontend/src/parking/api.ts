@@ -25,6 +25,11 @@ export const day = (ts: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+/** The time alone for today, with the date for any other day. */
+export const moment = (ts: number, now: number) =>
+  new Date(ts * 1000).toDateString() === new Date(now * 1000).toDateString()
+    ? clock(ts)
+    : day(ts);
 export const countdown = (seconds: number) => {
   const n = Math.max(0, Math.ceil(seconds));
   return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");

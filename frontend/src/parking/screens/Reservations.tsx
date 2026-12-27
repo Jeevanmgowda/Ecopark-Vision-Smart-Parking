@@ -10,7 +10,7 @@ import {
 import { EmptyState, StatusBadge, stateName } from "../../ui/Bits";
 import { Button } from "../../ui/Button";
 import { ask, toast } from "../../ui/messages";
-import { clock, countdown } from "../api";
+import { clock, countdown, moment } from "../api";
 import Scanner from "../Scanner";
 import type { Action, Attempt, Pass, Snapshot } from "../types";
 
@@ -164,7 +164,7 @@ export function Activity({ s, limit = 40 }: { s: Snapshot; limit?: number }) {
             const [bay, ...rest] = e.note.split(" · ");
             return (
               <li key={s.events.length - i + e.note + e.ts}>
-                <time>{clock(e.ts)}</time>
+                <time>{moment(e.ts, s.now)}</time>
                 <span>
                   {rest.length ? (
                     <>
