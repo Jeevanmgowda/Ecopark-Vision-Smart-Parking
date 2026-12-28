@@ -497,7 +497,8 @@ class Engine:
                         pr = int(pr > (cutoff if m == "ensemble" else 0.5))
                         c["tp" if pr and t else "fp" if pr else "fn" if t else "tn"] += 1
 
-            free = status.count("available")
+            # The sign and dashboards only promise bays a person has approved.
+            free = sum(st == "available" and b.get("approved", True) for st, b in zip(status, slots))
             occ = (sum(shown) / n) if n else 0.0
 
             # ---------------- guidance
@@ -609,7 +610,7 @@ class Engine:
                 "free": free, "total": n, "occupancy": occ,
                 "recommended": rec_info, "sign": sign, "forecast": fc,
                 "accuracy": acc, "emissions": em, "business": biz,
-                "alerts": self._alerts(free, n, occ, fc, acc.get(method), truth is not None, view_ok),
+                "alerts": self._alerts(free, n, occ, fc, acc.get(method), truth is not None, view_ok, full=all(st == "occupied" for st in status)),
                 "view": "changed" if not view_ok else "steady",
                 "needs_review": sum(not s.get("approved", True) for s in slots),
                 "lot": {"name": self.cfg.get("name"), **self.cfg.get("site", {})},
@@ -667,7 +668,7 @@ class Engine:
         if hasattr(self.store, "alert"):
             self.store.alert(self.camera_id, kind, level, message)
 
-    def _alerts(self, free, n, occ, fc, acc, has_truth, view_ok=True):
+    def _alerts(self, free, n, occ, fc, acc, has_truth, view_ok=True, full=True):
         out = []
         if not view_ok:
             out.append({"level": "critical", "text": "Camera view changed - occupancy paused, recalibrate the bays"})
@@ -676,7 +677,7 @@ class Engine:
         if n == 0:
             out.append({"level": "warning", "text": "No bays configured for this camera"})
             return out
-        if free == 0:
+        if full:
             out.append({"level": "critical", "text": "Lot full - entry sign showing FULL"})
             self._emit_alert("lot_full", "critical", "Lot full - entry sign showing FULL")
         elif occ >= 0.85:

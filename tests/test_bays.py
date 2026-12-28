@@ -339,6 +339,8 @@ def test_bay_api(lot, layouts, monkeypatch):
             time.sleep(0.25)
         assert len(live["slots"]) == 8 and not any(s["approved"] for s in live["slots"])
         assert not c.get("/local/state?lot=replay").json()["free"]  # nobody is sent to unapproved bays
+        assert local.site.engine.state["free"] == 0  # nor does the entry sign promise them, or call the lot full
+        assert not any("full" in a["text"].lower() for a in local.site.engine.state["alerts"])
         assert c.post("/local/bays/datasets", json={"every": 1}).status_code == 400
         found = job("/local/bays/calibrate", {"frames": 4})
         assert found["state"] == "done" and len(found["result"]["slots"]) == 8 and found["result"]["source"]["fps"] == 8

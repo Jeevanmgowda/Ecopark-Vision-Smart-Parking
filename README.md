@@ -182,18 +182,22 @@ Thresholds are in `config/lot.json`: `calibration` (`high`, `medium`, `max_hidde
 
 ### Measured results
 
-`python tools/evaluate_bays.py` matches bays one to one at IoU 0.5. PKLot rows are days not used for tuning. Precision counts false bays inside the annotated area; PKLot leaves many real bays outside it unlabelled.
+`python tools/evaluate_bays.py` matches bays one to one.
 
-| Scene | Before: precision / recall | Now, 8 frames: precision / recall | Mean IoU |
-|---|---|---|---|
-| 11 synthetic clips | 88% / 51% | 99% / 100% | 0.90 |
-| Aerial video (hand-drawn reference) | 10% / 5% | 97% / 88% | 0.89 |
-| PUCPR 20-bay clips | 0% / 0% | 100% / 93% | 0.67 |
-| PKLot PUCPR, full scene | 0% / 0% | 62% / 26% | 0.65 |
-| PKLot UFPR04 | 0% / 0% | 8% / 3% | 0.61 |
-| PKLot UFPR05 | 4% / 1% | 36% / 20% | 0.62 |
+| Scene | Before: P / R | Now: P / R | Now: P counting every detection | Mean IoU |
+|---|---|---|---|---|
+| 11 synthetic clips (tuned on) | 88% / 51% | 100% / 100% | 99% | 0.90 |
+| Aerial video, hand-drawn reference (tuned on) | 10% / 5% | 97% / 83% | 97% | 0.89 |
+| PUCPR 20-bay clips (tuned on) | 0% / 0% | 97% / 95% | 33% | 0.68 |
+| PKLot PUCPR, full scene | 0% / 0% | 66% / 27% | 38% | 0.64 |
+| PKLot UFPR04 | 0% / 0% | 3% / 1% | 3% | 0.56 |
+| PKLot UFPR05 | 4% / 1% | 34% / 18% | 28% | 0.63 |
+
+P / R is precision / recall at IoU 0.5 with 12 frames, the app's setting. Precision counts false bays inside the annotated area. PKLot and the 20-bay clips leave many real bays outside it unlabelled, so the stricter column counts those as errors too. PKLot rows are days not used for tuning, except that the zebra-crossing rule was added after viewing one of them. On full PUCPR scenes a single frame does better (75% / 45%) than blending photos taken hours apart.
 
 The 95% / 0.85 targets are met only on the synthetic clips. On busy or worn real lots, treat detection as a draft to correct in the editor. At UFPR only the front part of each bay is painted, so outlines that follow the paint cannot match the full-depth annotations. Step-by-step sheets with before/after are in [reports/bay_detection](reports/bay_detection).
+
+Occupancy, replaying every labelled clip: 98.4% accuracy (precision 98.6%, recall 98.4%, F1 98.5%), leaving out the 3.9% shown as uncertain. Most of that comes from PKLot cameras the models were fitted to. The synthetic clips score 93.1%, and the weakest are gate_day at 79% (34% uncertain) and the rainy night clip at 84%. On the aerial video most empty bays on red paving are read as occupied: label some of its crops and retrain before relying on it. A YOLO vehicle detector was not evaluated.
 
 ### Retraining
 
