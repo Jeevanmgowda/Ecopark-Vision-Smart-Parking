@@ -43,7 +43,7 @@ def configure():
         url = urlsplit(url)._replace(query="", fragment="").geturl()
     env["ECOPARK_STORAGE"] = "postgres"
     env["ECOPARK_DATABASE_URL"] = url
-    env["ECOPARK_PUBLIC_URL"] = "https://ecopark-vision-smart-parking.vercel.app"
+    env["ECOPARK_PUBLIC_URL"] = "https://ecopark-vision-smart-parking-2.vercel.app"
 
 
 def rotate_admin(store):

@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      SITE: https://ecopark-vision-smart-parking.vercel.app
+      SITE: https://ecopark-vision-smart-parking-2.vercel.app
     steps:
       - name: Wait for this commit to go live
         if: github.event_name == 'push'

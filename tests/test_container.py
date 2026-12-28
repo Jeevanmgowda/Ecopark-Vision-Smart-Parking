@@ -86,7 +86,7 @@ def test_container(pg, monkeypatch):
     verifier = local.Parking.digest(new_password, salt)
     monkeypatch.setenv("ECOPARK_ADMIN_ROTATION", salt + "." + verifier)
     with TestClient(local.app, base_url=origin, headers={"X-Eco":"1","Origin":origin}) as c:
-        c.cookies.set("__Host-ecopark",old_cookie,domain="ecopark-vision-smart-parking.vercel.app")
+        c.cookies.set("__Host-ecopark",old_cookie,domain="ecopark-vision-smart-parking-2.vercel.app")
         assert c.get("/local/state").json()["role"] == "guest"
         assert post("login",email="admin",password=password).status_code==401
         assert post("login",email="admin",password=new_password).is_success
