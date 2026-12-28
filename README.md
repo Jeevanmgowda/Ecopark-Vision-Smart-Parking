@@ -2,7 +2,7 @@
 
 How many spaces are free in a parking lot right now? EcoPark Vision uses camera images to classify individual spaces and shares the occupancy count with drivers, entrance displays and staff.
 
-[Explore the camera library](https://ecopark-vision-smart-parking-2.vercel.app/?library=1) · [Local setup](docs/LOCAL.md) · [Contribute](CONTRIBUTING.md)
+[Open EcoPark Vision](https://ecopark-vision-smart-parking-2.vercel.app/) · [Local setup](docs/LOCAL.md) · [Contribute](CONTRIBUTING.md)
 
 ## Try a recording
 
