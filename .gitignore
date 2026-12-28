@@ -21,3 +21,5 @@ frontend/.env.local
 uploads/upload_*
 *.sqlite*
 *.db
+datasets/generated/
+models/candidates/

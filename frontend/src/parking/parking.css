@@ -320,6 +320,8 @@ p {
   border-color: #73919f6b;
 }
 .lotmap button.held,
+.lotmap button.uncertain,
+.lotmap button.review,
 .lotmap button.moving {
   background: #614731;
   color: #ffd596;

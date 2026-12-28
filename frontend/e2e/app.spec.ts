@@ -19,7 +19,7 @@ test.describe('ParkSense AI end-to-end flows', () => {
     await page.getByRole('link', { name: 'Live view' }).click()
     await page.getByRole('button', { name: /edit bays/i }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
-    await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByRole('button', { name: 'Save layout' }).click()
 
     // Navigate to Reports and check CSV export button
     await page.getByRole('link', { name: 'Reports' }).click()

@@ -253,6 +253,8 @@ class Shared:
                     "eligible",
                     "observed",
                     "slots",
+                    "view",
+                    "needs_review",
                 )
             }
             state["fps"] = round(1 / interval, 1)

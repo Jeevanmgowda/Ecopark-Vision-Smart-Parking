@@ -1,0 +1,108 @@
+{
+ "created": "20261228_065854",
+ "samples": {
+  "train": [
+   1960,
+   2827
+  ],
+  "val": [
+   0,
+   0
+  ],
+  "test": [
+   22,
+   10
+  ]
+ },
+ "recordings": {
+  "train": [
+   "cam1_overhead_sunny.mp4",
+   "cam2_left_overcast.mp4",
+   "cam3_right_rain.mp4",
+   "cam4_oblique_dusk_night.mp4",
+   "cam5_rotated_morning_fog.mp4",
+   "cam6_overhead_night_rain.mp4",
+   "cam7_oblique_midday_glare.mp4",
+   "cam8_right_peak_traffic.mp4",
+   "gate_dusk_departures.mp4",
+   "sample_parking_lot.mp4"
+  ],
+  "val": [],
+  "test": [
+   "gate_day_arrivals.mp4"
+  ]
+ },
+ "unseen_recordings": {
+  "live": {
+   "accuracy": 0.5625,
+   "precision": 0.4166666666666667,
+   "recall": 1.0,
+   "f1": 0.5882352941176471,
+   "confusion": [
+    [
+     8,
+     14
+    ],
+    [
+     0,
+     10
+    ]
+   ],
+   "n": 32
+  },
+  "candidate": {
+   "accuracy": 0.78125,
+   "precision": 0.5882352941176471,
+   "recall": 1.0,
+   "f1": 0.7407407407407407,
+   "confusion": [
+    [
+     15,
+     7
+    ],
+    [
+     0,
+     10
+    ]
+   ],
+   "n": 32
+  }
+ },
+ "original_held_out_cameras": {
+  "live": {
+   "accuracy": 0.887,
+   "precision": 0.8382032272132578,
+   "recall": 0.9595606590114828,
+   "f1": 0.8947858472998138,
+   "confusion": [
+    [
+     1626,
+     371
+    ],
+    [
+     81,
+     1922
+    ]
+   ],
+   "n": 4000
+  },
+  "candidate": {
+   "accuracy": 0.88225,
+   "precision": 0.8307426597582038,
+   "recall": 0.9605591612581128,
+   "f1": 0.8909469784672378,
+   "confusion": [
+    [
+     1605,
+     392
+    ],
+    [
+     79,
+     1924
+    ]
+   ],
+   "n": 4000
+  }
+ },
+ "recommended": true
+}

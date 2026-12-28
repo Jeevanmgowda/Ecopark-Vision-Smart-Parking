@@ -19,11 +19,12 @@ import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ecopark import path
+from ecopark import load_config, path
 from ecopark.camera import pklot_lots
 from ecopark.engine import Engine, uploads_dir
+from .bays import Bay, Host, bay_routes, check_layout, classifier_for
 from . import settings
 from .security import camera_url, video_signature
 from .auth import member_cache_invalidate, member_for, require_member, require_owner, user_headers
@@ -662,6 +663,11 @@ def get_layout(camera_id: str | None = Query(default=None), m=Depends(require_me
 @app.post("/api/layout")
 def save_layout(body: LayoutSaveRequest, camera_id: str | None = Query(default=None), m=Depends(require_owner)):
     eng = _get_engine(camera_id)
+    if body.slots:  # an empty layout is how an owner clears a camera
+        try:
+            check_layout([Bay.model_validate(s) for s in body.slots], eng.frame_size)
+        except ValidationError:
+            raise HTTPException(400, "Each bay needs a short ID and four corners.")
     n = eng.save_layout(body.slots, body.entrance)
     _audit(m, "layout.save", {"camera_id": camera_id or "default", "bays": n})
     return {"ok": True, "message": f"Saved {n} bays"}
@@ -672,6 +678,25 @@ def hough(camera_id: str | None = Query(default=None), m=Depends(require_owner))
     eng = _get_engine(camera_id)
     slots, info = eng.hough_preview()
     return _clean({"slots": slots, "info": info})
+
+
+class Cameras(Host):
+    def view(self, camera):
+        eng = _get_engine(camera)
+        src = eng.src
+        spec = {"kind": eng.source["kind"]}
+        if src is not None and spec["kind"] == "video":
+            spec = {"kind": "url"} if src.live else {"kind": "video", "path": str(src.src)}
+        elif spec["kind"] == "dataset":
+            spec["lot"] = eng.source["key"].removeprefix("pklot_").upper()
+        return {"frame": eng.raw, "slots": eng.slots, "state": eng.state, "spec": spec, "key": eng.source["key"],
+                "photo": (eng.state.get("meta") or {}).get("file", "")}
+
+    def classifier(self):
+        return classifier_for(load_config(), None)
+
+
+app.include_router(bay_routes("/api/bays", require_owner, Cameras(), lambda: path("data", "collections")))
 
 
 @app.get("/api/metrics")

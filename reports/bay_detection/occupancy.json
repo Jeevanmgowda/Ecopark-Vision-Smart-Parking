@@ -1,0 +1,614 @@
+{
+ "cam1_overhead_sunny": {
+  "accuracy": 0.9769926047658176,
+  "precision": 0.9867021276595744,
+  "recall": 0.9416243654822335,
+  "f1": 0.9636363636363636,
+  "confusion": [
+   [
+    818,
+    5
+   ],
+   [
+    23,
+    371
+   ]
+  ],
+  "uncertain_share": 0.13071428571428573,
+  "shown_changes": 8,
+  "true_changes": 10,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 88.6
+ },
+ "cam2_left_overcast": {
+  "accuracy": 0.9571122230164403,
+  "precision": 0.968421052631579,
+  "recall": 0.9292929292929293,
+  "f1": 0.9484536082474226,
+  "confusion": [
+   [
+    787,
+    18
+   ],
+   [
+    42,
+    552
+   ]
+  ],
+  "uncertain_share": 0.0007142857142857143,
+  "shown_changes": 18,
+  "true_changes": 24,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 86.8
+ },
+ "cam3_right_rain": {
+  "accuracy": 0.9694713328369322,
+  "precision": 0.9574468085106383,
+  "recall": 0.903010033444816,
+  "f1": 0.9294320137693631,
+  "confusion": [
+   [
+    1032,
+    12
+   ],
+   [
+    29,
+    270
+   ]
+  ],
+  "uncertain_share": 0.04071428571428572,
+  "shown_changes": 13,
+  "true_changes": 15,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 87.7
+ },
+ "cam4_oblique_dusk_night": {
+  "accuracy": 0.966275659824047,
+  "precision": 0.9892802450229708,
+  "recall": 0.9430656934306569,
+  "f1": 0.9656203288490284,
+  "confusion": [
+   [
+    672,
+    7
+   ],
+   [
+    39,
+    646
+   ]
+  ],
+  "uncertain_share": 0.025714285714285714,
+  "shown_changes": 13,
+  "true_changes": 19,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 83.4
+ },
+ "cam5_rotated_morning_fog": {
+  "accuracy": 0.8903508771929824,
+  "precision": 1.0,
+  "recall": 0.08536585365853659,
+  "f1": 0.15730337078651685,
+  "confusion": [
+   [
+    1204,
+    0
+   ],
+   [
+    150,
+    14
+   ]
+  ],
+  "uncertain_share": 0.022857142857142857,
+  "shown_changes": 1,
+  "true_changes": 3,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 87.6
+ },
+ "cam6_overhead_night_rain": {
+  "accuracy": 0.8351548269581056,
+  "precision": 0.9178743961352657,
+  "recall": 0.536723163841808,
+  "f1": 0.6773618538324421,
+  "confusion": [
+   [
+    727,
+    17
+   ],
+   [
+    164,
+    190
+   ]
+  ],
+  "uncertain_share": 0.21571428571428572,
+  "shown_changes": 11,
+  "true_changes": 21,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 91.6
+ },
+ "cam7_oblique_midday_glare": {
+  "accuracy": 0.9669064748201439,
+  "precision": 0.9737569060773481,
+  "recall": 0.9631147540983607,
+  "f1": 0.9684065934065934,
+  "confusion": [
+   [
+    639,
+    19
+   ],
+   [
+    27,
+    705
+   ]
+  ],
+  "uncertain_share": 0.007142857142857143,
+  "shown_changes": 13,
+  "true_changes": 19,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 84.0
+ },
+ "cam8_right_peak_traffic": {
+  "accuracy": 0.9488677867056245,
+  "precision": 0.9843290891283056,
+  "recall": 0.9490084985835694,
+  "f1": 0.9663461538461539,
+  "confusion": [
+   [
+    294,
+    16
+   ],
+   [
+    54,
+    1005
+   ]
+  ],
+  "uncertain_share": 0.02214285714285714,
+  "shown_changes": 20,
+  "true_changes": 30,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 86.2
+ },
+ "camera_demo_ufpr05_cloudy_2013-03-14": {
+  "accuracy": 0.9971428571428571,
+  "precision": 0.9964726631393298,
+  "recall": 1.0,
+  "f1": 0.9982332155477032,
+  "confusion": [
+   [
+    532,
+    8
+   ],
+   [
+    0,
+    2260
+   ]
+  ],
+  "uncertain_share": 0.0,
+  "shown_changes": 54,
+  "true_changes": 54,
+  "view_changed_frames": 0,
+  "bays": 41,
+  "layout": "saved",
+  "ms_per_frame": 143.6
+ },
+ "camera_demo_ufpr05_sunny_2013-04-09": {
+  "accuracy": 0.9884559884559885,
+  "precision": 0.9868204283360791,
+  "recall": 0.9955678670360111,
+  "f1": 0.9911748483177054,
+  "confusion": [
+   [
+    943,
+    24
+   ],
+   [
+    8,
+    1797
+   ]
+  ],
+  "uncertain_share": 0.008583690987124463,
+  "shown_changes": 43,
+  "true_changes": 44,
+  "view_changed_frames": 0,
+  "bays": 40,
+  "layout": "saved",
+  "ms_per_frame": 142.1
+ },
+ "camera_train_pucpr_cloudy_2012-09-16": {
+  "accuracy": 0.9994282447112636,
+  "precision": 1.0,
+  "recall": 0.9988489208633093,
+  "f1": 0.9994241289951051,
+  "confusion": [
+   [
+    3521,
+    0
+   ],
+   [
+    4,
+    3471
+   ]
+  ],
+  "uncertain_share": 0.0005714285714285715,
+  "shown_changes": 104,
+  "true_changes": 105,
+  "view_changed_frames": 0,
+  "bays": 100,
+  "layout": "saved",
+  "ms_per_frame": 414.3
+ },
+ "camera_train_pucpr_rainy_2012-11-09": {
+  "accuracy": 0.9926829268292683,
+  "precision": 1.0,
+  "recall": 0.9889729729729729,
+  "f1": 0.9944559191216437,
+  "confusion": [
+   [
+    2345,
+    0
+   ],
+   [
+    51,
+    4574
+   ]
+  ],
+  "uncertain_share": 0.0025758443045220377,
+  "shown_changes": 122,
+  "true_changes": 122,
+  "view_changed_frames": 0,
+  "bays": 101,
+  "layout": "saved",
+  "ms_per_frame": 418.8
+ },
+ "camera_train_pucpr_sunny_2012-10-29": {
+  "accuracy": 0.9977116704805492,
+  "precision": 0.9964664310954063,
+  "recall": 1.0,
+  "f1": 0.9982300884955753,
+  "confusion": [
+   [
+    2464,
+    16
+   ],
+   [
+    0,
+    4512
+   ]
+  ],
+  "uncertain_share": 0.001142857142857143,
+  "shown_changes": 136,
+  "true_changes": 132,
+  "view_changed_frames": 0,
+  "bays": 100,
+  "layout": "saved",
+  "ms_per_frame": 415.5
+ },
+ "camera_validation_ufpr04_cloudy_2013-01-16": {
+  "accuracy": 0.9979508196721312,
+  "precision": 0.9894459102902374,
+  "recall": 1.0,
+  "f1": 0.9946949602122016,
+  "confusion": [
+   [
+    1573,
+    4
+   ],
+   [
+    0,
+    375
+   ]
+  ],
+  "uncertain_share": 0.0,
+  "shown_changes": 19,
+  "true_changes": 25,
+  "view_changed_frames": 0,
+  "bays": 28,
+  "layout": "saved",
+  "ms_per_frame": 114.3
+ },
+ "gate_day_arrivals": {
+  "accuracy": 0.7899891186071817,
+  "precision": 0.7512886597938144,
+  "recall": 1.0,
+  "f1": 0.8579838116261957,
+  "confusion": [
+   [
+    143,
+    193
+   ],
+   [
+    0,
+    583
+   ]
+  ],
+  "uncertain_share": 0.3435714285714286,
+  "shown_changes": 1,
+  "true_changes": 1,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 119.8
+ },
+ "gate_dusk_departures": {
+  "accuracy": 0.9050470487596236,
+  "precision": 0.9050470487596236,
+  "recall": 1.0,
+  "f1": 0.9501571621014818,
+  "confusion": [
+   [
+    0,
+    111
+   ],
+   [
+    0,
+    1058
+   ]
+  ],
+  "uncertain_share": 0.165,
+  "shown_changes": 0,
+  "true_changes": 1,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 118.5
+ },
+ "pklot_pucpr_cloudy_2012-11-08": {
+  "accuracy": 0.9997142040583024,
+  "precision": 1.0,
+  "recall": 0.9996040388041972,
+  "f1": 0.9998019801980198,
+  "confusion": [
+   [
+    1947,
+    0
+   ],
+   [
+    2,
+    5049
+   ]
+  ],
+  "uncertain_share": 0.00014287755393627662,
+  "shown_changes": 539,
+  "true_changes": 537,
+  "view_changed_frames": 0,
+  "bays": 100,
+  "layout": "saved",
+  "ms_per_frame": 377.9
+ },
+ "pklot_pucpr_rainy_2012-10-11": {
+  "accuracy": 0.999856938483548,
+  "precision": 0.999786370433668,
+  "recall": 1.0,
+  "f1": 0.9998931738062173,
+  "confusion": [
+   [
+    2309,
+    1
+   ],
+   [
+    0,
+    4680
+   ]
+  ],
+  "uncertain_share": 0.0007147962830593281,
+  "shown_changes": 285,
+  "true_changes": 288,
+  "view_changed_frames": 0,
+  "bays": 101,
+  "layout": "saved",
+  "ms_per_frame": 379.0
+ },
+ "pklot_pucpr_sunny_2012-09-15": {
+  "accuracy": 0.9974237870330614,
+  "precision": 0.9928730512249443,
+  "recall": 0.9991035410129987,
+  "f1": 0.9959785522788204,
+  "confusion": [
+   [
+    4740,
+    16
+   ],
+   [
+    2,
+    2229
+   ]
+  ],
+  "uncertain_share": 0.0015718776793369534,
+  "shown_changes": 318,
+  "true_changes": 316,
+  "view_changed_frames": 0,
+  "bays": 102,
+  "layout": "saved",
+  "ms_per_frame": 378.4
+ },
+ "pklot_ufpr04_cloudy_2013-01-19": {
+  "accuracy": 0.9871399176954733,
+  "precision": 0.13793103448275862,
+  "recall": 1.0,
+  "f1": 0.24242424242424243,
+  "confusion": [
+   [
+    1915,
+    25
+   ],
+   [
+    0,
+    4
+   ]
+  ],
+  "uncertain_share": 0.00816326530612245,
+  "shown_changes": 44,
+  "true_changes": 8,
+  "view_changed_frames": 0,
+  "bays": 28,
+  "layout": "saved",
+  "ms_per_frame": 101.4
+ },
+ "pklot_ufpr04_sunny_2012-12-24": {
+  "accuracy": 0.9627906976744186,
+  "precision": 0.0,
+  "recall": 0.0,
+  "f1": 0.0,
+  "confusion": [
+   [
+    1863,
+    72
+   ],
+   [
+    0,
+    0
+   ]
+  ],
+  "uncertain_share": 0.012755102040816327,
+  "shown_changes": 65,
+  "true_changes": 0,
+  "view_changed_frames": 0,
+  "bays": 28,
+  "layout": "saved",
+  "ms_per_frame": 93.1
+ },
+ "pklot_ufpr05_cloudy_2013-03-15": {
+  "accuracy": 0.9974910394265233,
+  "precision": 1.0,
+  "recall": 0.9970760233918129,
+  "f1": 0.9985358711566618,
+  "confusion": [
+   [
+    396,
+    0
+   ],
+   [
+    7,
+    2387
+   ]
+  ],
+  "uncertain_share": 0.002145922746781116,
+  "shown_changes": 235,
+  "true_changes": 237,
+  "view_changed_frames": 0,
+  "bays": 40,
+  "layout": "saved",
+  "ms_per_frame": 132.7
+ },
+ "pklot_ufpr05_sunny_2013-02-23": {
+  "accuracy": 1.0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "f1": 1.0,
+  "confusion": [
+   [
+    2395,
+    0
+   ],
+   [
+    0,
+    404
+   ]
+  ],
+  "uncertain_share": 0.00035714285714285714,
+  "shown_changes": 55,
+  "true_changes": 55,
+  "view_changed_frames": 0,
+  "bays": 40,
+  "layout": "saved",
+  "ms_per_frame": 134.0
+ },
+ "real_pucpr_20_rainy": {
+  "accuracy": 1.0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "f1": 1.0,
+  "confusion": [
+   [
+    521,
+    0
+   ],
+   [
+    0,
+    879
+   ]
+  ],
+  "uncertain_share": 0.0,
+  "shown_changes": 19,
+  "true_changes": 19,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 77.9
+ },
+ "real_pucpr_20_sunny": {
+  "accuracy": 1.0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "f1": 1.0,
+  "confusion": [
+   [
+    527,
+    0
+   ],
+   [
+    0,
+    873
+   ]
+  ],
+  "uncertain_share": 0.0,
+  "shown_changes": 21,
+  "true_changes": 21,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 75.8
+ },
+ "sample_parking_lot": {
+  "accuracy": 0.9664045746962115,
+  "precision": 0.9756554307116105,
+  "recall": 0.9387387387387387,
+  "f1": 0.9568411386593205,
+  "confusion": [
+   [
+    831,
+    13
+   ],
+   [
+    34,
+    521
+   ]
+  ],
+  "uncertain_share": 0.0007142857142857143,
+  "shown_changes": 15,
+  "true_changes": 18,
+  "view_changed_frames": 0,
+  "bays": 20,
+  "layout": "saved",
+  "ms_per_frame": 62.8
+ },
+ "all": {
+  "accuracy": 0.9839889123548047,
+  "confusion": [
+   [
+    35138,
+    577
+   ],
+   [
+    636,
+    39409
+   ]
+  ],
+  "uncertain_share": 0.038989415595120286
+ }
+}

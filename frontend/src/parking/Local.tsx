@@ -1,5 +1,7 @@
 import Library, { type Source } from "./Library";
 import Emissions from "./Emissions";
+import BayStudio, { type BayClient } from "./BayStudio";
+import type { Shape } from "./geometry";
 import { Appearance, Password, Settings, type Config } from "./Preferences";
 import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
@@ -53,7 +55,6 @@ type Profile = {
   preference: string;
   role: string;
 };
-type Shape = { id: string; poly: number[][]; type: string };
 type Snapshot = {
   postgres?: boolean;
   source?: Source;
@@ -93,6 +94,8 @@ type Snapshot = {
     clock: string;
     frame_size: number[];
     source: { name: string };
+    view?: string;
+    needs_review?: number;
     accuracy: Record<string, { accuracy: number }>;
   };
 };
@@ -982,6 +985,22 @@ function Simulator({ act }: { act: Action }) {
   );
 }
 
+const bayClient: BayClient = {
+  call: (path, body) =>
+    api("bays" + path, body, AbortSignal.timeout(body instanceof FormData ? 600000 : 60000)),
+  file: async (path) => "/local/bays" + path,
+  quick: () => api("detect", undefined, AbortSignal.timeout(60000)),
+  // Only the stored fields: a drawn layout never carries its evidence back.
+  save: (shapes) =>
+    api(
+      "layout",
+      shapes.map(({ id, type, poly, confidence, inferred, review, approved }) => ({
+        id, type, poly, confidence, inferred, review, approved,
+      })),
+      AbortSignal.timeout(60000),
+    ),
+};
+
 function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
   const [kind, set] = useState("video");
   const [v, value] = useState(
@@ -989,8 +1008,9 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
   );
   const [err, msg] = useState("");
   const [busy, wait] = useState(false);
-  const [shapes, edit] = useState<Shape[] | null>(null);
-  const [points, mark] = useState<number[][]>([]);
+  // The layout the studio was opened with; every poll brings a new array. null = studio closed.
+  const [initial, open] = useState<Shape[] | null>(null);
+  const [fresh, detectNow] = useState(false);
   const [rev, update] = useState(0);
   const feed = s.feed;
   async function start(source: string, input: string) {
@@ -1026,7 +1046,22 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
     }, wait);
   }
   useEffect(() => () => clearTimeout(timer.current), []);
-  const [w, h] = feed?.frame_size || [960, 540];
+  // The studio shows live statuses, so its picture must not stay on an old frame.
+  useEffect(() => {
+    if (!initial) return;
+    const often = setInterval(() => !document.hidden && update((n) => n + 1), 3000);
+    return () => clearInterval(often);
+  }, [initial]);
+  // A new upload goes straight to calibration unless its bays were saved before.
+  const waiting = !!feed?.frame_size && (!s.layout.length || !!feed.needs_review);
+  useEffect(() => {
+    if (!feed?.frame_size || !sessionStorage.getItem("calibrate")) return;
+    sessionStorage.removeItem("calibrate");
+    if (waiting) {
+      detectNow(true);
+      open(s.layout);
+    }
+  }, [feed?.frame_size, waiting, s.layout]);
   return (
     <>
       <section className="panel stack">
@@ -1112,6 +1147,7 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
                     fd,
                     AbortSignal.timeout(120000),
                   );
+                  sessionStorage.setItem("calibrate", "1");
                   await start("video", r.name);
                 } catch (e) {
                   msg(String(e));
@@ -1144,106 +1180,30 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
                 percent(feed.accuracy[feed.method].accuracy)
               : "No reference labels"}
           </p>
-          {shapes ? (
-            <>
-              <p>
-                Click four corners in order around a bay. Use Undo to remove the
-                last point or space.
-              </p>
-              <svg
-                className="editor"
-                viewBox={"0 0 " + w + " " + h}
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const pts = [
-                    ...points,
-                    [
-                      ((e.clientX - rect.left) * w) / rect.width,
-                      ((e.clientY - rect.top) * h) / rect.height,
-                    ],
-                  ];
-                  if (pts.length === 4) {
-                    let n = shapes.length + 1;
-                    while (shapes.some((b) => b.id === "S" + n)) n++;
-                    edit([
-                      ...shapes,
-                      { id: "S" + n, type: "standard", poly: pts },
-                    ]);
-                    mark([]);
-                  } else mark(pts);
-                }}
-              >
-                <image href="/local/frame?raw=true" width={w} height={h} />
-                {shapes.map((b) => (
-                  <polygon
-                    key={b.id}
-                    points={b.poly.join(" ")}
-                    stroke="#37efbd"
-                    strokeWidth="3"
-                    fill="#13d39445"
-                  />
-                ))}
-                {points.map(([x, y], i) => (
-                  <circle key={i} cx={x} cy={y} r={6} fill="yellow" />
-                ))}
-              </svg>
-              <div className="row wrap">
-                <button
-                  onClick={async () => {
-                    try {
-                      await api("layout", shapes);
-                      edit(null);
-                      mark([]);
-                    } catch (e) {
-                      msg(String(e));
-                    }
-                  }}
-                >
-                  Save {shapes.length} bays
-                </button>
-                <button
-                  className="soft"
-                  onClick={() =>
-                    points.length
-                      ? mark(points.slice(0, -1))
-                      : edit(shapes.slice(0, -1))
-                  }
-                >
-                  Undo
-                </button>
-                <button
-                  className="soft"
-                  onClick={() => {
-                    edit([]);
-                    mark([]);
-                  }}
-                >
-                  Clear draft
-                </button>
-                <button
-                  className="soft"
-                  onClick={async () => {
-                    try {
-                      edit(await api("detect"));
-                      mark([]);
-                    } catch (e) {
-                      msg(String(e));
-                    }
-                  }}
-                >
-                  Auto-detect
-                </button>
-                <button
-                  className="plain"
-                  onClick={() => {
-                    edit(null);
-                    mark([]);
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </>
+          {feed.view === "changed" && (
+            <p role="alert">
+              The camera view has changed, so occupancy is paused. Recalibrate
+              the bays, or point the camera back.
+            </p>
+          )}
+          {!initial && waiting && (
+            <p role="alert">
+              {s.layout.length
+                ? `${feed.needs_review} automatically detected bays need review. Drivers are not sent to them until you approve and save the layout.`
+                : "No bays are set up for this camera yet."}
+            </p>
+          )}
+          {initial ? (
+            <BayStudio
+              key={feed.source.name}
+              client={bayClient}
+              image={`/local/frame?raw=true&t=${rev}`}
+              size={feed.frame_size}
+              saved={initial}
+              autoDetect={fresh}
+              onSaved={() => open(null)}
+              onClose={() => open(null)}
+            />
           ) : (
             <>
               <img
@@ -1252,9 +1212,25 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
                 onLoad={() => next(350)}
                 onError={() => next(1500)}
               />
-              <button className="soft" onClick={() => edit(s.layout)}>
-                Edit camera layout
-              </button>
+              <div className="row wrap">
+                <button
+                  onClick={() => {
+                    detectNow(false);
+                    open(s.layout);
+                  }}
+                >
+                  {waiting ? "Review parking bays" : "Edit parking bays"}
+                </button>
+                <button
+                  className="soft"
+                  onClick={() => {
+                    detectNow(true);
+                    open(s.layout);
+                  }}
+                >
+                  Recalibrate
+                </button>
+              </div>
             </>
           )}
         </section>
