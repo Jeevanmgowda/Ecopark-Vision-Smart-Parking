@@ -2,17 +2,17 @@
 
 How many spaces are free in a parking lot right now? EcoPark Vision uses camera images to classify individual spaces and shares the occupancy count with drivers, entrance displays and staff.
 
-[Explore the camera library](https://ecopark-vision-smart-parking.vercel.app/?library=1) · [Local setup](docs/LOCAL.md) · [Contribute](CONTRIBUTING.md)
+[Explore the camera library](https://ecopark-vision-smart-parking-2.vercel.app/?library=1) · [Local setup](docs/LOCAL.md) · [Contribute](CONTRIBUTING.md)
 
 ## Try a recording
 
-1. Open the [camera dashboard](https://ecopark-vision-smart-parking.vercel.app/admin?lot=demo#Camera) and choose **Recording**.
+1. Open the [camera dashboard](https://ecopark-vision-smart-parking-2.vercel.app/admin?lot=demo#Camera) and choose **Recording**.
 2. Select a clip and connect the source. Watch the occupancy count as cars enter or leave.
 3. Choose **Camera replay** on another dashboard to follow the same lot. **Demo lot** runs the simulator independently.
 
 ## Data and deployment
 
-**[Browse the hosted camera library](https://ecopark-vision-smart-parking.vercel.app/?library=1)** · Explore 25 recordings, 3,985 PKLot photographs and 104,239 labeled parking crops. Web copies are compressed. The gallery distinguishes the model splits from excluded samples. Rebuild from the original local data and trained models with `python -m tools.export_web_replays`, `python -m tools.export_library videos` and `python -m tools.export_library` before building the frontend.
+**[Browse the hosted camera library](https://ecopark-vision-smart-parking-2.vercel.app/?library=1)** · Explore 25 recordings, 3,985 PKLot photographs and 104,239 labeled parking crops. Web copies are compressed. The gallery distinguishes the model splits from excluded samples. Rebuild from the original local data and trained models with `python -m tools.export_web_replays`, `python -m tools.export_library videos` and `python -m tools.export_library` before building the frontend.
 
 For still images, choose **PKLot photos** in Camera. See [deployment notes](docs/CONTAINER.md). In Settings, use Team to invite an administrator. The recipient can use the invitation on the administrator login screen. Under Security, generate a recovery key and save it privately before you need to reset a forgotten password.
 
