@@ -130,7 +130,7 @@ On the first run the app trains the AI models on simulated data, which takes abo
 | Mode | What it is | Ground truth for live accuracy |
 |---|---|---|
 | **Simulation** | A synthetic overhead CCTV view with a day/night cycle, shadows, noise, dark cars, and Poisson arrivals that follow a daily demand curve. You can change demand, time speed and lighting. | ✔ exact |
-| **Video** | Upload MP4/AVI/MOV in the dashboard, or connect an RTSP/HTTP stream or a webcam. Bays come from Hough auto-calibration or the slot editor (click 4 corners per bay). | ✔ for the bundled sample (`*.truth.json` sidecar) |
+| **Video** | Upload MP4/AVI/MOV in the dashboard, or connect an RTSP/HTTP stream or a webcam. Bays come from automatic calibration or the bay editor. | ✔ for the bundled sample (`*.truth.json` sidecar) |
 | **Dataset replay** | PKLot lot images replayed as a video stream, with bays and occupancy taken from the XML annotations. | ✔ real-world labels |
 
 A demo video from an angled camera is included: `uploads/sample_parking_lot.mp4`. To regenerate it, run `python tools/make_sample_video.py`.
@@ -194,11 +194,56 @@ The **AI Models** tab in the dashboard shows accuracy, precision, recall, F1, sp
 ## Detection methods
 
 1. **Pixel-intensity thresholding (classic)**: grayscale → Gaussian blur → adaptive Gaussian threshold → median filter → dilate → foreground-pixel ratio compared against a threshold. You can tune the sensitivity live.
-2. **Hough-transform calibration**: top-hat filter → Otsu threshold → `HoughLinesP` → find the dominant orientation, group lines into rows, then build bays from consecutive separator lines.
+2. **Bay calibration**: painted stripes → perspective-aware rows → one polygon per bay, with a confidence. See [Bay calibration and datasets](#bay-calibration-and-datasets).
 3. **HOG + SVM**: 1764-D HOG plus colour histograms plus the classic features, fed to a calibrated linear SVM.
 4. **CNN**: a compact network (ParkNet for cameras, mAlexNet-style for the simulator) trained in PyTorch, exported to ONNX and run with `cv2.dnn`, so the Pi does not need PyTorch.
 5. **Ensemble**: a weighted average of the probabilities (`config/lot.json → ensemble_weights`), with N-frame debouncing.
 6. **Forecasting**: gradient-boosted regressors that use time-of-day harmonics, current occupancy and its trend to predict occupancy at +15, +30 and +60 minutes.
+
+## Bay calibration and datasets
+
+Admin → **Camera** → upload a video. New videos go straight to calibration:
+
+1. The app picks 12 sharp, well-lit frames, lines them up and blends their paint evidence, so passing cars wash out.
+2. Detected bays appear over the picture. Orange bays need review: approve, drag corners, move, rename, add or delete them. Corners snap to painted lines.
+3. **Save layout** starts occupancy detection. Drivers are never sent to a bay that nobody approved.
+4. **Generate Parking Dataset** cuts every approved bay out of the video every few seconds. Confirm the labels, then export a ZIP (CSV and JSON, optionally COCO or YOLO polygons).
+
+A saved layout belongs to one source. It is rescaled when the resolution changes and ignored when the picture has another shape. If the camera shifts a little, bays follow it; if the view changes, occupancy pauses until you recalibrate.
+
+Thresholds are in `config/lot.json`: `calibration` (`high`, `medium`, `max_hidden`, `frames`) and `detector` (`confirm_seconds`, `uncertain_band`, `camera_check_seconds`).
+
+### Measured results
+
+`python tools/evaluate_bays.py` matches bays one to one.
+
+| Scene | Before: P / R | Now: P / R | Now: P counting every detection | Mean IoU |
+|---|---|---|---|---|
+| 11 synthetic clips (tuned on) | 88% / 51% | 100% / 100% | 99% | 0.90 |
+| Aerial video, hand-drawn reference (tuned on) | 10% / 5% | 97% / 83% | 97% | 0.89 |
+| PUCPR 20-bay clips (tuned on) | 0% / 0% | 97% / 95% | 33% | 0.68 |
+| PKLot PUCPR, full scene | 0% / 0% | 66% / 27% | 38% | 0.64 |
+| PKLot UFPR04 | 0% / 0% | 3% / 1% | 3% | 0.56 |
+| PKLot UFPR05 | 4% / 1% | 34% / 18% | 28% | 0.63 |
+
+P / R is precision / recall at IoU 0.5 with 12 frames, the app's setting. Precision counts false bays inside the annotated area. PKLot and the 20-bay clips leave many real bays outside it unlabelled, so the stricter column counts those as errors too. PKLot rows are days not used for tuning, except that the zebra-crossing rule was added after viewing one of them. On full PUCPR scenes a single frame does better (75% / 45%) than blending photos taken hours apart.
+
+The 95% / 0.85 targets are met only on the synthetic clips. On busy or worn real lots, treat detection as a draft to correct in the editor. At UFPR only the front part of each bay is painted, so outlines that follow the paint cannot match the full-depth annotations. Step-by-step sheets with before/after are in [reports/bay_detection](reports/bay_detection).
+
+Occupancy, replaying the 22 labelled clips in the repository: 99.3% accuracy (precision 99.6%, recall 99.1%, F1 99.3%), leaving out the 0.6% shown as uncertain. Most of that comes from PKLot cameras the shipped networks were trained on. The nine synthetic clips score 96.6% (recall 93.3%). On the first frame of the aerial video, read by eye, 33 of 41 bays are right; all eight errors are empty red bays shown as taken. A YOLO vehicle detector was not evaluated.
+
+### Retraining
+
+```powershell
+python -m tools.train_generated                     # verified samples only; writes models/candidates/<time>/
+python -m tools.train_generated --promote <folder>  # make it live; the old model is kept
+```
+
+Whole recordings go to one split, so label several recordings. The report compares the candidate with the live model on recordings the candidate never saw and on the original benchmark cameras, as a regression check. For one fixed camera with labels from several days, `tools/auto_train.py` is the better choice.
+
+There is no trained bay *segmentation* model. PKLot has thousands of annotated photos but only three viewpoints, too few to generalise. To train one, export datasets from many different lots with the YOLO option and run any YOLO segmentation trainer on `yolo/data.yaml`.
+
+Hosted containers support single-frame detection and the editor. Video calibration and datasets need the desktop app.
 
 ## Emissions model (`ecopark/emissions.py`)
 
@@ -232,7 +277,14 @@ legacy/                archived Flask console and templates
 train.py               model training CLI
 ecopark/simulator.py   synthetic camera + traffic model
 ecopark/camera.py      video / webcam / RTSP / Pi camera / PKLot replay sources
-ecopark/calibrate.py   Hough-transform bay detection
+ecopark/markings.py    painted stripes and L/T/X junctions (ridge filter, LSD, Hough)
+ecopark/calibrate.py   rows, homography, bay polygons and confidence
+ecopark/motion.py      frame registration and camera-movement guard
+ecopark/crops.py       perspective-corrected bay cutouts
+ecopark/video.py       frame sampling
+ecopark/dataset.py     dataset generation, labels, ZIP / COCO / YOLO export
+ecopark/jobs.py        one background worker with progress and cancel
+backend/bays.py        routes shared by both dashboards
 ecopark/detector.py    pixel-intensity thresholding + debouncer
 ecopark/features.py    HOG + colour features, CNN preprocessing
 ecopark/ai_model.py    SVM/CNN inference, occupancy forecaster, guidance

@@ -283,6 +283,8 @@
 .slot.held text {
   fill: var(--held-text);
 }
+.slot.uncertain .fill,
+.slot.review .fill,
 .slot.moving .fill {
   stroke: var(--held);
   stroke-dasharray: 2 4;

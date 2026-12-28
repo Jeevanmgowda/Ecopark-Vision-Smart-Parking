@@ -34,6 +34,13 @@ describe('Recording menu', () => {
     expect(menu()).toHaveValue(sunny)
   })
 
+  it('waits for the first frame of a source that was just connected', () => {
+    const s = snapshot(sunny)
+    Object.assign(s.feed!, { source: null, frame_size: null, fps: null })
+    render(<CameraPage s={s} act={vi.fn()} />)
+    expect(menu()).toHaveValue(demo)
+  })
+
   it('follows a change made elsewhere until the admin picks one', () => {
     const { rerender } = render(<CameraPage s={snapshot(sunny)} act={vi.fn()} />)
     rerender(<CameraPage s={snapshot(rainy)} act={vi.fn()} />)

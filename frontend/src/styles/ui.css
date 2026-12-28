@@ -565,6 +565,7 @@ input[type="range"] {
 .key.free { background: var(--free); }
 .key.occupied { background: var(--occupied); }
 .key.held { background: var(--held); }
+.key.uncertain { background: #eab308; }
 .key.selected { background: var(--selected); }
 
 /* Occupancy bar */

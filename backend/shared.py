@@ -288,6 +288,8 @@ class Shared:
                     "eligible",
                     "observed",
                     "slots",
+                    "view",
+                    "needs_review",
                 )
             }
             # The rate achieved, not the target. A pause between viewers is not a slow frame.

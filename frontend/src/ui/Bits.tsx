@@ -22,6 +22,8 @@ const states: Record<string, [string, string, LucideIcon]> = {
   occupied: ["Occupied", "occupied", Car],
   held: ["Reserved", "held", Clock3],
   moving: ["Changing", "held", RefreshCw],
+  uncertain: ["Uncertain", "held", CircleHelp],
+  review: ["Not set up yet", "", CircleHelp],
   blocked: ["Restricted", "", Ban],
   offline: ["No data", "", CircleHelp],
   waiting: ["Waiting", "held", CalendarClock],

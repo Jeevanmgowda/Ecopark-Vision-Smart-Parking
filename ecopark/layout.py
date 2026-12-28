@@ -1,6 +1,7 @@
 """Slot layouts: polygons (4 points each) + labels, persistence and geometry helpers."""
 import json
 import os
+import time
 
 import cv2
 import numpy as np
@@ -29,19 +30,64 @@ def layout_file(key):
     return path("config", "layouts", safe + ".json")
 
 
-def save_layout(key, slots, entrance=None):
-    os.makedirs(path("config", "layouts"), exist_ok=True)
-    with open(layout_file(key), "w", encoding="utf-8") as f:
-        json.dump({"slots": slots, "entrance": entrance}, f, indent=1)
+KEEP = ("id", "type", "poly", "confidence", "inferred", "review", "approved")
 
 
-def load_layout(key):
+def clean_slots(slots):
+    """The stored fields of each bay. Bays saved before reviews existed count as approved."""
+    out = []
+    for i, s in enumerate(slots):
+        if len(s.get("poly", [])) < 4:
+            continue
+        bay = {k: s[k] for k in KEEP if s.get(k) is not None}
+        bay.update(id=str(s.get("id") or f"S{i + 1}"), type=s.get("type") or "standard",
+                   poly=[[float(x), float(y)] for x, y in s["poly"]])
+        out.append(bay)
+    return out
+
+
+def save_layout(key, slots, entrance=None, frame_size=None):
+    """Write one source's layout. With the frame size, coordinates are also stored as 0..1 fractions."""
+    os.makedirs(os.path.dirname(layout_file(key)), exist_ok=True)
+    data = {"slots": slots, "entrance": entrance, "source": key, "version": (_read(key) or {}).get("version", 0) + 1,
+            "saved": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    if frame_size:
+        w, h = frame_size
+        data["frame_size"] = [int(w), int(h)]
+        data["normalized"] = {s["id"]: [[round(x / w, 6), round(y / h, 6)] for x, y in s["poly"]] for s in slots}
+    fp = layout_file(key)
+    with open(fp + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+    os.replace(fp + ".tmp", fp)
+    return data["version"]
+
+
+def _read(key):
     fp = layout_file(key)
     if not os.path.exists(fp):
-        return None, None
+        return None
     with open(fp, "r", encoding="utf-8") as f:
-        d = json.load(f)
-    return d.get("slots") or [], d.get("entrance")
+        return json.load(f)
+
+
+def load_layout(key, frame_size=None):
+    """(slots, entrance), rescaled when the source now delivers another resolution. A saved layout with
+    another aspect ratio belongs to a different picture and is not used."""
+    d = _read(key)
+    if d is None:
+        return None, None
+    slots, entrance, saved = d.get("slots") or [], d.get("entrance"), d.get("frame_size")
+    if frame_size and saved and list(saved) != list(frame_size):
+        kx, ky = frame_size[0] / saved[0], frame_size[1] / saved[1]
+        if abs(kx / ky - 1) > 0.02:
+            return None, None
+        slots = [{**s, "poly": [[x * kx, y * ky] for x, y in s["poly"]]} for s in slots]
+        entrance = entrance and [entrance[0] * kx, entrance[1] * ky]
+    return slots, entrance
+
+
+def layout_version(key):
+    return (_read(key) or {}).get("version", 0)
 
 
 def centroid(poly):
@@ -62,6 +108,18 @@ def order_quad(poly):
     order = np.argsort(np.arctan2(p[:, 1] - c[1], p[:, 0] - c[0]), kind="stable")
     order = np.roll(order, -int(np.flatnonzero(order == first)[0]))
     return p[order].astype(np.float32)
+
+
+def valid_quad(poly, size=None, min_area=60.0):
+    """A bay outline must be four distinct corners of a convex, non-degenerate shape inside the image."""
+    p = np.asarray(poly, dtype=np.float32)
+    if p.shape != (4, 2) or not np.isfinite(p).all():
+        return False
+    if size is not None and ((p < -2).any() or (p > np.asarray(size, np.float32) + 2).any()):
+        return False
+    sides = np.linalg.norm(p - np.roll(p, 1, axis=0), axis=1)
+    return bool(cv2.isContourConvex(p) and cv2.contourArea(p) >= min_area
+                and sides.min() >= 5 and sides.max() / sides.min() < 12)
 
 
 def warp_patch(img, poly, size=64, margin=0.0):

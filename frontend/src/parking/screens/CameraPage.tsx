@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Cctv,
-  Eraser,
   Maximize,
   PenLine,
   Plug,
   ScanSearch,
-  Undo2,
   Unplug,
   Upload,
 } from "lucide-react";
@@ -14,6 +12,7 @@ import { EmptyState } from "../../ui/Bits";
 import { Button } from "../../ui/Button";
 import { ask, toast } from "../../ui/messages";
 import { api, percent, recording } from "../api";
+import BayStudio, { type BayClient } from "../BayStudio";
 import Train from "../Train";
 import type { Action, Shape, Snapshot } from "../types";
 import { resumeWebcam, startWebcam, stopWebcam, useWebcam } from "../webcam";
@@ -111,118 +110,61 @@ function Feed({ name }: { name: string }) {
   );
 }
 
+const bayClient: BayClient = {
+  call: (path, body) =>
+    api("bays" + path, body, AbortSignal.timeout(body instanceof FormData ? 600000 : 60000)),
+  file: async (path) => "/local/bays" + path,
+  quick: () => api("detect", undefined, AbortSignal.timeout(60000)),
+  // Only the stored fields: a drawn layout never carries its evidence back.
+  save: (shapes) =>
+    api(
+      "layout",
+      shapes.map(({ id, type, poly, confidence, inferred, review, approved }) => ({
+        id, type, poly, confidence, inferred, review, approved,
+      })),
+      AbortSignal.timeout(60000),
+    ),
+};
+
 function LayoutEditor({
   first,
-  size: [w, h],
+  size,
+  detect,
   close,
 }: {
   first: Shape[];
   size: number[];
+  detect: boolean;
   close: () => void;
 }) {
-  const [shapes, edit] = useState(first);
-  const [points, mark] = useState<number[][]>([]);
-  const failed = (e: unknown) => toast((e as Error).message, true);
+  // The studio compares against the layout it was opened with; every poll brings a new array.
+  const [saved] = useState(first);
+  const [turn, next] = useState(0);
+  // It shows live statuses, so its picture must not stay on an old frame.
+  useEffect(() => {
+    const often = setInterval(() => !document.hidden && next((n) => n + 1), 3000);
+    return () => clearInterval(often);
+  }, []);
   return (
-    <div className="stack">
-      <p>
-        Select the four corners of a space, in order around it. Undo removes the
-        last corner or space.
-      </p>
-      <svg
-        className="editor"
-        viewBox={"0 0 " + w + " " + h}
-        role="img"
-        aria-label={`Camera picture with ${shapes.length} marked spaces`}
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const pts = [
-            ...points,
-            [
-              ((e.clientX - rect.left) * w) / rect.width,
-              ((e.clientY - rect.top) * h) / rect.height,
-            ],
-          ];
-          if (pts.length < 4) return mark(pts);
-          let n = shapes.length + 1;
-          while (shapes.some((b) => b.id === "S" + n)) n++;
-          edit([...shapes, { id: "S" + n, type: "standard", poly: pts }]);
-          mark([]);
-        }}
-      >
-        <image href="/local/frame?raw=true" width={w} height={h} />
-        {shapes.map((b) => (
-          <polygon key={b.id} points={b.poly.join(" ")}>
-            <title>{b.id}</title>
-          </polygon>
-        ))}
-        {points.length > 1 && <polyline points={points.join(" ")} />}
-        {points.map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r={w / 160} />
-        ))}
-      </svg>
-      <div className="row wrap">
-        <Button
-          onClick={async () => {
-            try {
-              await api("layout", shapes);
-              toast(
-                `Saved ${shapes.length} spaces.`,
-                false,
-                first.length
-                  ? () =>
-                      api("layout", first).then(
-                        () => toast(`Back to the previous ${first.length} spaces.`),
-                        failed,
-                      )
-                  : undefined,
-              );
-              close();
-            } catch (e) {
-              failed(e);
-            }
-          }}
-        >
-          Save {shapes.length} spaces
-        </Button>
-        <Button
-          variant="ghost"
-          disabled={!points.length && !shapes.length}
-          onClick={() =>
-            points.length
-              ? mark(points.slice(0, -1))
-              : edit(shapes.slice(0, -1))
-          }
-        >
-          <Undo2 /> Undo
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={async () => {
-            try {
-              edit(await api("detect"));
-              mark([]);
-            } catch (e) {
-              failed(e);
-            }
-          }}
-        >
-          <ScanSearch /> Find spaces automatically
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            edit([]);
-            mark([]);
-          }}
-        >
-          <Eraser /> Clear
-        </Button>
-        <Button variant="plain" onClick={close}>
-          Cancel
-        </Button>
-      </div>
-    </div>
+    <BayStudio
+      client={bayClient}
+      image={"/local/frame?raw=true&t=" + turn}
+      size={size}
+      saved={saved}
+      autoDetect={detect}
+      onSaved={() => {
+        const failed = (e: unknown) => toast((e as Error).message, true);
+        toast(
+          "Saved the layout.",
+          false,
+          saved.length
+            ? () => bayClient.save(saved).then(() => toast("Back to the previous layout."), failed)
+            : undefined,
+        );
+        close();
+      }}
+      onClose={close}
+    />
   );
 }
 
@@ -232,10 +174,10 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
   const [picked, value] = useState<string>();
   const [err, msg] = useState("");
   const [busy, wait] = useState("");
-  const [editing, edit] = useState(false);
+  const [editing, edit] = useState<"" | "edit" | "detect">("");
   const feed = s.feed;
   const playing =
-    s.videos.find((x) => x === feed?.source.name) ||
+    s.videos.find((x) => x === feed?.source?.name) /* null until the first frame */ ||
     s.videos.find((x) => x.startsWith("camera_demo")) ||
     s.videos[0];
   const v =
@@ -243,6 +185,13 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
     ({ video: playing, webcam: "0", dataset: "UFPR04" } as Record<string, string>)[kind] ??
     "";
   const ready = feed?.frame_size;
+  // Spaces the app found by itself wait here until someone approves them.
+  const waiting = !!ready && (!s.layout.length || !!feed.needs_review);
+  useEffect(() => {
+    if (!ready || !sessionStorage.getItem("calibrate")) return;
+    sessionStorage.removeItem("calibrate");
+    if (waiting) edit("detect");
+  }, [ready, waiting]);
   const webcam = useWebcam();
   useEffect(resumeWebcam, []);
   async function start(source: string, input: string) {
@@ -283,6 +232,7 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
     msg("");
     try {
       const r = await api("upload", fd, AbortSignal.timeout(120000));
+      sessionStorage.setItem("calibrate", "1"); // a new recording goes straight to calibration
       await start("video", r.name);
     } catch (e) {
       msg((e as Error).message);
@@ -306,16 +256,34 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
                 </p>
               </div>
               {!editing && (
-                <Button variant="ghost" onClick={() => edit(true)}>
-                  <PenLine /> Edit spaces
-                </Button>
+                <div className="row wrap">
+                  <Button variant="ghost" onClick={() => edit("edit")}>
+                    <PenLine /> {waiting ? "Review spaces" : "Edit spaces"}
+                  </Button>
+                  <Button variant="ghost" onClick={() => edit("detect")}>
+                    <ScanSearch /> Recalibrate
+                  </Button>
+                </div>
               )}
             </div>
+            {feed.view === "changed" && (
+              <p className="notice bad" role="alert">
+                The camera view has changed, so occupancy is paused. Recalibrate
+                the spaces, or point the camera back.
+              </p>
+            )}
+            {!editing && !!feed.needs_review && (
+              <p className="notice info" role="status">
+                {feed.needs_review} automatically found spaces need review.
+                Drivers are not sent to them until you save the layout.
+              </p>
+            )}
             {editing ? (
               <LayoutEditor
                 first={s.layout}
                 size={feed.frame_size}
-                close={() => edit(false)}
+                detect={editing === "detect"}
+                close={() => edit("")}
               />
             ) : (
               <>
@@ -350,6 +318,9 @@ export default function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
                   </span>
                   <span>
                     <i className="key occupied" /> Occupied
+                  </span>
+                  <span>
+                    <i className="key uncertain" /> Uncertain
                   </span>
                 </div>
               </>

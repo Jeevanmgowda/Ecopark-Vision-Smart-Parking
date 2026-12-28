@@ -34,6 +34,7 @@ from ecopark.storage import Store
 
 from . import environment, monitor, twofactor
 from . import preferences as prefs
+from .bays import Bay, Host, bay_routes, check_layout, classifier_for
 from .shared import Shared
 from .parking import ACTIVE, Parking, require
 from .postgres import configured_url
@@ -299,8 +300,12 @@ class Lot:
         for obs, s in zip(state["slots"], e.slots):
             cx, cy = centroid(s["poly"])
             availability = (
-                "occupied"
+                "uncertain"
+                if obs.get("status") == "uncertain"
+                else "occupied"
                 if obs["occupied"]
+                else "review"
+                if not obs.get("approved", True)
                 else (
                     "blocked"
                     if obs["type"] != "standard"
@@ -438,6 +443,8 @@ class Lot:
                         "emissions",
                         "source",
                         "entrance",
+                        "view",
+                        "needs_review",
                     )
                 }
                 result["layout"] = self.engine.slots
@@ -612,8 +619,12 @@ async def protect(request, call_next):
             or "transfer-encoding" in request.headers
         ):
             return Response(status_code=411)
-        upload_path = request.url.path == "/local/upload"
-        most = {"/local/upload": UPLOAD_LIMIT + 65_536, "/local/webcam": PICTURE_LIMIT + 4096}
+        upload_path = request.url.path in ("/local/upload", "/local/bays/collection")
+        most = {
+            "/local/upload": UPLOAD_LIMIT + 65_536,
+            "/local/bays/collection": UPLOAD_LIMIT + 65_536,
+            "/local/webcam": PICTURE_LIMIT + 4096,
+        }
         if int(length) > most.get(request.url.path, 131072):
             return Response(status_code=413)
         if upload_path:
@@ -1215,12 +1226,7 @@ def materialize(name, db=None):
         temp.replace(dest)
 
 
-def open_engine(spec, lot, db=None):
-    kind = spec["kind"]
-    if kind == "url":
-        camera_url(spec["url"])
-    if kind == "video" and Path(spec["path"]).name.startswith("upload_"):
-        materialize(Path(spec["path"]).name, db)
+def engine_config():
     cfg = load_config()
     cfg.update(
         model_directory=str(MODELS),
@@ -1228,7 +1234,16 @@ def open_engine(spec, lot, db=None):
         ensemble_threshold=site.metrics["ensemble_threshold"],
         local=True,
     )
-    engine = Engine(cfg=cfg, store=Store(str(DATA / f"observations-{lot}.db")))
+    return cfg
+
+
+def open_engine(spec, lot, db=None):
+    kind = spec["kind"]
+    if kind == "url":
+        camera_url(spec["url"])
+    if kind == "video" and Path(spec["path"]).name.startswith("upload_"):
+        materialize(Path(spec["path"]).name, db)
+    engine = Engine(cfg=engine_config(), store=Store(str(DATA / f"observations-{lot}.db")))
     engine.pictures = newest_picture
     try:
         ok, _ = engine.set_source(spec)
@@ -1389,32 +1404,55 @@ def train(request: Request, body: Training):
     return {"ok": True}
 
 
-class Bay(BaseModel):
-    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,24}$")
-    poly: list[tuple[float, float]] = Field(min_length=4, max_length=4)
-    type: str = "standard"
-
-
 @app.post("/local/layout")
 def save(request: Request, bays: list[Bay]):
     with lock, site.transaction(write=True):
         gate(request)
         e = site.engine
         require(e and not site.store.active(site.camera), "Finish active passes first.")
-        require(
-            0 < len(bays) <= 300 and len({s.id for s in bays}) == len(bays),
-            "Provide unique space IDs.",
-        )
-        w, h = e.frame_size
-        require(
-            all(0 <= x <= w and 0 <= y <= h for s in bays for x, y in s.poly),
-            "Points outside image.",
-        )
+        check_layout(bays, e.frame_size)
         if site.shared:
             site.shared.edit(layout=[s.model_dump() for s in bays])
         else:
             e.save_layout([s.model_dump() for s in bays])
         return {"ok": True}
+
+
+class Desk(Host):
+    hosted = os.getenv("ECOPARK_CONTAINER") == "1"
+
+    def view(self, camera):
+        with lock, site.transaction():
+            e = site.engine
+            saved = site.rows("SELECT value FROM preferences WHERE id=2")
+        require(e, "Start a camera first.", 404)
+        if site.shared:
+            frame = cv2.imdecode(
+                np.frombuffer(site.shared.frame(True), np.uint8), cv2.IMREAD_COLOR
+            )
+        else:
+            frame = e.raw
+        return {
+            "frame": frame,
+            "slots": e.slots,
+            "state": e.state,
+            "spec": json.loads(saved[0]["value"])[1] if saved else None,
+            "key": e.source["key"],
+            "photo": (e.state.get("meta") or {}).get("file", ""),
+        }
+
+    def classifier(self):
+        return classifier_for(engine_config(), str(MODELS))
+
+
+def administrator(request: Request):
+    with lock:
+        gate(request)
+
+
+app.include_router(
+    bay_routes("/local/bays", administrator, Desk(), lambda: DATA / "collections")
+)
 
 
 if (DIST / "replays").exists():

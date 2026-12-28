@@ -31,7 +31,16 @@
     "adaptive_block": 25,
     "adaptive_c": 5,
     "fg_threshold": 0.11,
-    "debounce_frames": 3
+    "debounce_frames": 3,
+    "confirm_seconds": 0.5,
+    "uncertain_band": 0.08,
+    "camera_check_seconds": 2
+  },
+  "calibration": {
+    "high": 0.8,
+    "medium": 0.68,
+    "max_hidden": 2,
+    "frames": 12
   },
   "ensemble_weights": {
     "threshold": 0.04,

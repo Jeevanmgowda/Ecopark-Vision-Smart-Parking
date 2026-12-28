@@ -441,6 +441,8 @@ function Legend({ bays, mine }: { bays: Bay[]; mine?: string }) {
         ["held", "Reserved"],
         ["selected", mine ? "Your space" : "Selected"],
         ...(seen.has("moving") ? [["moving", "Changing"]] : []),
+        ...(seen.has("uncertain") ? [["uncertain", "Uncertain"]] : []),
+        ...(seen.has("review") ? [["review", "Not set up yet"]] : []),
         ...(seen.has("blocked") ? [["blocked", "Restricted"]] : []),
         ...(seen.has("offline") ? [["offline", "No data"]] : []),
       ].map(([state, name]) => (

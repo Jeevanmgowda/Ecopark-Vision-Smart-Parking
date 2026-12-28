@@ -306,7 +306,9 @@ export default function Admin({
               <TriangleAlert aria-hidden="true" />
               {s.free.length
                 ? `Low availability: ${s.free.length} left.`
-                : "The lot is full."}
+                : s.bays.some((b) => b.state === "review" || b.state === "uncertain")
+                  ? "No confirmed free spaces. Some spaces are uncertain or need review."
+                  : "The lot is full."}
             </p>
           )}
           {conflict && page !== "Reservations" && (

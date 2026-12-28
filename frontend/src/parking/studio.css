@@ -1,0 +1,54 @@
+/* The bay studio, used by the parking dashboards and the operator console. */
+.bs { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.bs-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bs-tools label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; width: auto; }
+.bs-tools .input, .bs-tools .select { width: auto; max-width: 260px; }
+.bs-tools .input[type="number"] { width: 90px; }
+.bs input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; margin: 0; }
+.bs-tools button, .bs-tools .bs-file { min-height: 36px; padding: 6px 12px; font-size: 14px; }
+.bs [aria-pressed="true"] { outline: 2px solid var(--selected); }
+.bs-space { flex: 1; }
+.bs-zoom { display: inline-flex; gap: 4px; }
+.bs-note { margin: 0; font-size: 14px; }
+.bs-progress { display: flex; gap: 10px; align-items: center; }
+.bs-progress progress { flex: 1; max-width: 340px; height: 10px; }
+.bs-main { display: grid; gap: 16px; }
+.bs-main.split { grid-template-columns: minmax(0, 1.5fr) minmax(255px, 1fr); }
+.bs-stage { min-width: 0; }
+.bs-svg { display: block; width: 100%; height: auto; background: #10181c; border-radius: 10px; touch-action: none; user-select: none; }
+.bs-svg.adding { cursor: crosshair; }
+.bs-bay polygon { stroke-width: 2; vector-effect: non-scaling-stroke; cursor: move; stroke: var(--c); fill: var(--c); fill-opacity: 0.22; }
+.bs-bay.chosen polygon { stroke-width: 3; }
+.adding .bs-bay polygon { cursor: crosshair; }
+.bs-bay text { fill: #fff; stroke: #000; stroke-width: 3px; paint-order: stroke; vector-effect: non-scaling-stroke; text-anchor: middle; dominant-baseline: middle; font-weight: 700; pointer-events: none; }
+.bs .available { --c: #17b24a; }
+.bs .occupied { --c: #e5383b; }
+.bs .uncertain { --c: #f2c811; }
+.bs .chosen { --c: #2f80ff; }
+.bs .review { --c: #ff8a1f; }
+.bs-line, .bs-corner { pointer-events: none; vector-effect: non-scaling-stroke; }
+.bs-line { stroke: #ff3df2; stroke-width: 1.5; }
+.bs-corner { fill: #00e5ff; stroke: #003b44; stroke-width: 1; }
+.bs-handle { fill: #fff; stroke: #2f80ff; stroke-width: 2.5; vector-effect: non-scaling-stroke; cursor: grab; }
+.bs-point { fill: #ffd60a; pointer-events: none; }
+.bs-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; padding: 8px 0; }
+.bs-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.bs-legend i { width: 12px; height: 12px; border-radius: 3px; background: var(--c); }
+.bs-cutouts { min-width: 0; display: flex; flex-direction: column; gap: 10px; max-height: 640px; }
+.bs-cutouts h3 { margin: 0; }
+.bs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; overflow: auto; align-content: start; padding: 3px; }
+.bs-card { display: flex; flex-direction: column; gap: 3px; border: 2px solid var(--c, var(--border)); border-radius: 10px; padding: 6px; font-size: 13px; min-width: 0; }
+.bs-card.chosen { box-shadow: 0 0 0 2px #2f80ff; }
+.bs-card small { font-size: 12px; }
+.bs-card img { width: 100%; height: 104px; object-fit: contain; background: #10181c; border-radius: 6px; }
+.bs-pic { padding: 0; border: 0; background: none; min-height: 0; display: block; width: 100%; cursor: pointer; }
+.bs-card > div { display: flex; gap: 4px; }
+.bs-card > div button { flex: auto; min-height: 30px; padding: 3px; font-size: 11px; border: 0; white-space: nowrap; }
+.bs-data summary { cursor: pointer; font-weight: 650; padding: 8px 0; }
+.bs-data[open] { display: flex; flex-direction: column; gap: 10px; }
+.bs-file { position: relative; cursor: pointer; }
+.bs-file input { position: absolute; inset: 0; opacity: 0; width: 100%; max-width: none; cursor: pointer; }
+.bs-file:focus-within { outline: 2px solid var(--focus); }
+@media (max-width: 900px) {
+  .bs-main.split { grid-template-columns: minmax(0, 1fr); }
+}

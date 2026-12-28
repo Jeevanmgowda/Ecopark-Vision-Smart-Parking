@@ -89,16 +89,18 @@ class Debouncer:
 
 
 class TemporalSmoother:
-    """Per-bay flicker filter. A confident reading (at or past low/high_thresh) shows at once; an
-    unsure one must stay on the same side of 0.5 for `frames` frames in a row before it shows.
+    """Per-bay flicker filter. A confident reading (at or past low/high_thresh) shows after `confirm`
+    frames in a row (1 = at once); an unsure one must stay on the same side of 0.5 for `frames` frames.
+    `confirm` is raised on video so that a car driving past does not occupy the bays it covers.
 
     It replaced an exponential average with hysteresis, which held a bay that scored just under the
     cutoff as occupied indefinitely and delayed every change, including confident ones."""
 
-    def __init__(self, low_thresh=0.35, high_thresh=0.65, frames=3):
+    def __init__(self, low_thresh=0.35, high_thresh=0.65, frames=3, confirm=1):
         self.low_thresh = low_thresh
         self.high_thresh = high_thresh
         self.frames = frames
+        self.confirm = confirm
         self.state = None
         self.count = None
         self.prev_raw = None
@@ -132,7 +134,8 @@ class TemporalSmoother:
                 self.count[i] = 0
                 continue
             self.count[i] += 1
-            if p >= self.high_thresh or p <= self.low_thresh or self.count[i] >= self.frames:
+            sure = p >= self.high_thresh or p <= self.low_thresh
+            if self.count[i] >= (self.confirm if sure else max(self.frames, self.confirm)):
                 self.state[i] = raw[i]
                 self.count[i] = 0
                 self.smooth_flips += 1

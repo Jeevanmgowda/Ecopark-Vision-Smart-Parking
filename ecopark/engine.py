@@ -20,13 +20,15 @@ from .camera import BrowserSource, PiCameraSource, PKLotReplaySource, VideoSourc
 from .detector import TemporalSmoother, ThresholdDetector, slot_patches
 from .display import EntryDisplay, sign_message
 from .emissions import EmissionsModel
-from .layout import centroid, default_layout, load_layout, poly_iou, save_layout
+from .layout import centroid, clean_slots, default_layout, load_layout, poly_iou, save_layout
+from .motion import SCENE_CHANGED, Guard
 from .simulator import ParkingSimulator
 from .storage import Store
 
 METHODS = ["threshold", "hog_svm", "cnn", "ensemble"]
 METHOD_LABELS = {"threshold": "Pixel-intensity threshold", "hog_svm": "AI: HOG + SVM",
                  "cnn": "AI: CNN (ONNX)", "ensemble": "AI Ensemble"}
+COLORS = {"available": (80, 220, 80), "occupied": (60, 60, 235), "uncertain": (0, 215, 255)}  # BGR
 
 
 class Engine:
@@ -71,6 +73,8 @@ class Engine:
         self._alert_cd = {}
         self.state = {}
         self.training = None
+        self.guard = self.home = self.home_moved = None
+        self.next_check = 0
         self._reset_metrics()
 
     # ================================================================ lifecycle
@@ -213,7 +217,7 @@ class Engine:
             self.source = {"kind": new_src.kind, "name": new_src.name, "key": new_src.key}
             self.frame_size = (frame.shape[1], frame.shape[0])
             ent = (0, frame.shape[0] // 2)
-            saved, saved_ent = load_layout(new_src.key)
+            saved, saved_ent = load_layout(new_src.key, self.frame_size)
             if not saved and self.layout_store is not None:
                 saved, saved_ent = self.layout_store.get(new_src.key)
             if saved:
@@ -222,10 +226,13 @@ class Engine:
                 slots, mode = new_src.slots, "dataset"
             else:
                 slots, _ = calibrate(frame)
+                # Shown for review at once, but no driver is sent to a bay nobody has approved.
+                slots = [{**s, "approved": False} for s in slots]
                 mode = "hough" if slots else "none"
             self.slots, self.layout_mode, self.entrance = slots, mode, ent
             self.raw = frame
             self._reset_metrics()
+            self.watch_view()
             self.store.event(self.source["key"], "", "source", "", self.source["name"], is_demo=self._is_demo())
             msg = f"{self.source['name']}: {len(slots)} slots ({mode})"
             if mode == "none":
@@ -239,6 +246,33 @@ class Engine:
             except Exception:
                 pass
         self.src = None
+
+    def watch_view(self):
+        """Start watching for camera movement against the frame on screen. Photo sets are exempt: their
+        cameras were moved between days and every photo carries its own annotation."""
+        photos = self.src is None or self.src.kind == "dataset" or getattr(self.src, "metadata", {}).get("kind") == "pklot"
+        self.guard = None
+        if not photos and self.raw is not None:
+            self.guard = Guard(self.raw, [s["poly"] for s in self.slots])
+            self.home = self.slots
+        self.next_check = 0
+
+    def _check_view(self, frame):
+        """Follow small camera shifts; report whether the bays still fit the picture."""
+        if self.guard is None:
+            return True
+        if self.slots is not self.home and self.slots is not self.home_moved:
+            self.watch_view()  # the layout was replaced
+        self.next_check -= 1
+        if self.next_check <= 0:
+            every = self.cfg["detector"].get("camera_check_seconds", 2) * getattr(self.src, "fps", 8)
+            # Look again sooner while a change is being confirmed.
+            changed = self.guard.check(frame)
+            self.next_check = max(1, int(every if not self.guard.count else every / 4))
+            if changed and self.guard.state != SCENE_CHANGED:
+                moved = [{**s, "poly": cv2.transform(np.float32([s["poly"]]), self.guard.M)[0].tolist()} for s in self.home]
+                self.slots = self.home_moved = moved
+        return self.guard.state != SCENE_CHANGED
 
     def _hough_sim(self):
         slots, _ = calibrate(self.sim.render(empty=True))
@@ -275,8 +309,11 @@ class Engine:
                 if frame is not None:
                     slots, info = calibrate(frame)
                     if slots:
+                        if self.source["kind"] != "sim":
+                            slots = [{**s, "approved": False} for s in slots]
                         self.slots, self.layout_mode = slots, "hough"
                         self._reset_metrics()
+                        self.watch_view()
                         msg = f"Hough calibration: {info['slots']} bays from {info['lines']} line segments"
                     else:
                         msg = f"Hough calibration found no bays ({info})"
@@ -287,17 +324,16 @@ class Engine:
 
     def save_layout(self, slots, entrance=None):
         with self.lock:
-            clean = [{"id": s.get("id") or f"S{i + 1}", "type": s.get("type", "standard"),
-                      "poly": [[float(x), float(y)] for x, y in s["poly"]]}
-                     for i, s in enumerate(slots) if len(s.get("poly", [])) >= 4]
+            clean = clean_slots(slots)
             self.slots = clean
             if entrance:
                 self.entrance = (float(entrance[0]), float(entrance[1]))
             self.layout_mode = "saved"
-            save_layout(self.source["key"], clean, list(self.entrance))
+            save_layout(self.source["key"], clean, list(self.entrance), self.frame_size)
             if self.layout_store is not None:
                 self.layout_store.put(self.source["key"], clean, list(self.entrance))
             self._reset_metrics()
+            self.watch_view()
         return len(clean)
 
     def hough_preview(self):
@@ -354,6 +390,48 @@ class Engine:
             self._map, self._map_key = m, key
         return self._map
 
+    def classify(self, frame, slots):
+        """Occupied probability of every bay, per method."""
+        probs = {}
+        n = len(slots)
+        if n:
+            patches = slot_patches(frame, slots, margin=self.cfg["detector"]["roi_margin"])
+            w = self.cfg["ensemble_weights"]
+            shift = self._offsets()
+            cam, own = self._camera or (None, [])
+            if not cam or cam.get("net") is None:
+                own = []
+            # The web app shows one method, so skip whatever cannot change its answer. The
+            # comparison dashboard still runs every method on every bay.
+            lean = (self.cfg.get("local") and self.method == "ensemble" and self.clf is not None
+                    and sum(w[k] for k in self.clf.available) > 0)
+            rest = np.setdiff1d(np.arange(n), own) if lean else np.arange(n)
+            general = {}
+            if not lean or w["threshold"]:
+                probs["threshold"], _ = self.thr.predict_proba(patches)
+                general["threshold"] = probs["threshold"][rest]
+            if self.clf is not None and len(rest):
+                some = [patches[i] for i in rest]
+                for name, predict in (("hog_svm", self.clf.predict_svm), ("cnn", self.clf.predict_cnn)):
+                    p = predict(some)
+                    if p is not None:
+                        general[name] = p
+                        if len(rest) == n:
+                            probs[name] = p
+            den = sum(w[k] for k in general)
+            if den or lean:
+                z = np.zeros(n)
+                if len(rest):
+                    q = np.clip(sum(w[k] * general[k] for k in general) / den, 1e-4, 1 - 1e-4)
+                    z[rest] = np.log(q / (1 - q)) + shift[rest]
+                if own:
+                    # This camera has its own network: use it on its bays, at its own cutoff.
+                    q = np.clip(self.clf.predict_cnn([patches[i] for i in own], cam["net"]), 1e-4, 1 - 1e-4)
+                    c, k = cam["cnn_cutoff"], self.cfg.get("ensemble_threshold", 0.5)
+                    z[own] = np.log(q / (1 - q)) - math.log(c / (1 - c)) + math.log(k / (1 - k))
+                probs["ensemble"] = 1 / (1 + np.exp(-z))
+        return probs
+
     def _tick(self):
         with self.lock:
             sim_events = []
@@ -386,58 +464,30 @@ class Engine:
                 day_key = time.strftime("%Y-%m-%d", lt)
             self.raw = frame
             self.frame_no += 1
+            view_ok = self._check_view(frame)
             slots = self.slots
             n = len(slots)
 
             # ---------------- detection (all methods, so they can be compared live)
-            probs = {}
-            if n:
-                patches = slot_patches(frame, slots, margin=self.cfg["detector"]["roi_margin"])
-                w = self.cfg["ensemble_weights"]
-                shift = self._offsets()
-                cam, own = self._camera or (None, [])
-                if not cam or cam.get("net") is None:
-                    own = []
-                # The web app shows one method, so skip whatever cannot change its answer. The
-                # comparison dashboard still runs every method on every bay.
-                lean = (self.cfg.get("local") and self.method == "ensemble" and self.clf is not None
-                        and sum(w[k] for k in self.clf.available) > 0)
-                rest = np.setdiff1d(np.arange(n), own) if lean else np.arange(n)
-                general = {}
-                if not lean or w["threshold"]:
-                    probs["threshold"], _ = self.thr.predict_proba(patches)
-                    general["threshold"] = probs["threshold"][rest]
-                if self.clf is not None and len(rest):
-                    some = [patches[i] for i in rest]
-                    for name, predict in (("hog_svm", self.clf.predict_svm), ("cnn", self.clf.predict_cnn)):
-                        p = predict(some)
-                        if p is not None:
-                            general[name] = p
-                            if len(rest) == n:
-                                probs[name] = p
-                den = sum(w[k] for k in general)
-                if den or lean:
-                    z = np.zeros(n)
-                    if len(rest):
-                        q = np.clip(sum(w[k] * general[k] for k in general) / den, 1e-4, 1 - 1e-4)
-                        z[rest] = np.log(q / (1 - q)) + shift[rest]
-                    if own:
-                        # This camera has its own network: use it on its bays, at its own cutoff.
-                        q = np.clip(self.clf.predict_cnn([patches[i] for i in own], cam["net"]), 1e-4, 1 - 1e-4)
-                        c, k = cam["cnn_cutoff"], self.cfg.get("ensemble_threshold", 0.5)
-                        z[own] = np.log(q / (1 - q)) - math.log(c / (1 - c)) + math.log(k / (1 - k))
-                    probs["ensemble"] = 1 / (1 + np.exp(-z))
+            probs = self.classify(frame, slots)
             method = self.method if self.method in probs else "threshold"
             p_active = probs.get(method, np.zeros(0))
             cutoff = self.cfg.get("ensemble_threshold", 0.5)
             decision = cutoff if method == "ensemble" else 0.5
             raw_pred = [int(v > decision) for v in p_active]
-            shown = self.debouncer.update(np.clip(p_active - decision + 0.5, 0, 1)) if n else []
             src = self.src
+            self.debouncer.confirm = 1 if src is None else max(1, round(self.cfg["detector"].get("confirm_seconds", 0) * src.fps))
+            if not view_ok and self.prev_shown is not None and len(self.prev_shown) == n:
+                shown = list(self.prev_shown)  # the bays no longer fit the picture: hold the last trusted reading
+            else:
+                shown = self.debouncer.update(np.clip(p_active - decision + 0.5, 0, 1)) if n else []
             if src is not None and (src.kind == "dataset" or getattr(src, "metadata", {}).get("kind") == "pklot"):
                 # Each new frame is a different photo taken minutes later: smoothing across photos only
                 # kept departed cars on screen (and hid arrivals) for a photo or two.
                 shown = raw_pred
+            band = self.cfg["detector"].get("uncertain_band", 0)
+            unsure = [not view_ok or abs(float(p) - decision) < band for p in p_active]
+            status = ["uncertain" if u else "occupied" if o else "available" for u, o in zip(unsure, shown)]
 
             # ---------------- ground truth & live accuracy
             truth = None
@@ -451,12 +501,14 @@ class Engine:
                         pr = int(pr > (cutoff if m == "ensemble" else 0.5))
                         c["tp" if pr and t else "fp" if pr else "fn" if t else "tn"] += 1
 
-            free = n - sum(shown)
+            # The sign and dashboards only promise bays a person has approved.
+            free = sum(st == "available" and b.get("approved", True) for st, b in zip(status, slots))
             occ = (sum(shown) / n) if n else 0.0
 
             # ---------------- guidance
             # guide only to bays that are free in the debounced AND the instantaneous prediction
-            order = sorted([i for i in range(n) if not shown[i] and not raw_pred[i]
+            order = sorted([i for i in range(n) if status[i] == "available" and not raw_pred[i]
+                            and slots[i].get("approved", True)
                             and slots[i].get("type", "standard") == "standard"],
                            key=lambda i: math.dist(centroid(slots[i]["poly"]), self.entrance))
             self.reco_order = list(order)
@@ -540,7 +592,7 @@ class Engine:
                                     entries=biz["entries_today"])
 
             # ---------------- annotate
-            vis = self._annotate(frame, slots, shown, p_active, truth, rec, clock, free, n, method, meta)
+            vis = self._annotate(frame, slots, status, p_active, truth, rec, clock, free, n, method, meta)
             ok, buf = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 80])
             if ok:
                 self.jpeg = buf.tobytes()
@@ -554,14 +606,17 @@ class Engine:
                 "sensitivity": self.thr.sensitivity, "threshold": self.thr.threshold,
                 "layout_mode": self.layout_mode, "needs_layout": n == 0,
                 "frame_size": list(self.frame_size), "entrance": list(self.entrance),
-                "slots": [{"id": s["id"], "type": s.get("type", "standard"), "occupied": int(shown[i]), "prob": round(float(p_active[i]), 3),
+                "slots": [{"id": s["id"], "type": s.get("type", "standard"), "occupied": int(shown[i]), "status": status[i],
+                           "approved": bool(slots[i].get("approved", True)), "prob": round(float(p_active[i]), 3),
                            "truth": None if truth is None else truth[i],
                            "probs": {m: round(float(probs[m][i]), 3) for m in probs}}
                           for i, s in enumerate(slots)],
                 "free": free, "total": n, "occupancy": occ,
                 "recommended": rec_info, "sign": sign, "forecast": fc,
                 "accuracy": acc, "emissions": em, "business": biz,
-                "alerts": self._alerts(free, n, occ, fc, acc.get(method), truth is not None),
+                "alerts": self._alerts(free, n, occ, fc, acc.get(method), truth is not None, view_ok, full=all(st == "occupied" for st in status)),
+                "view": "changed" if not view_ok else "steady",
+                "needs_review": sum(not s.get("approved", True) for s in slots),
                 "lot": {"name": self.cfg.get("name"), **self.cfg.get("site", {})},
                 "sim": {"arrivals": self.sim.arrivals, "turned_away": self.sim.turned_away,
                         "arrival_rate_per_hour": round(self.sim.arrival_rate_per_hour(), 2),
@@ -617,12 +672,16 @@ class Engine:
         if hasattr(self.store, "alert"):
             self.store.alert(self.camera_id, kind, level, message)
 
-    def _alerts(self, free, n, occ, fc, acc, has_truth):
+    def _alerts(self, free, n, occ, fc, acc, has_truth, view_ok=True, full=True):
         out = []
+        if not view_ok:
+            out.append({"level": "critical", "text": "Camera view changed - occupancy paused, recalibrate the bays"})
+            self._emit_alert("camera_moved", "critical", "Camera view changed - recalibrate the bays")
+            return out
         if n == 0:
             out.append({"level": "warning", "text": "No bays configured for this camera"})
             return out
-        if free == 0:
+        if full:
             out.append({"level": "critical", "text": "Lot full - entry sign showing FULL"})
             self._emit_alert("lot_full", "critical", "Lot full - entry sign showing FULL")
         elif occ >= 0.85:
@@ -648,18 +707,18 @@ class Engine:
         self._event(clock, kind, slot, f"saved {u - g:.0f}s / {co2 * 1000:.0f} g CO2 " + note)
         self.store.saving(src_key, clock, slot, u, g, fuel, co2, is_demo=self._is_demo())
 
-    def _annotate(self, frame, slots, shown, probs, truth, rec, clock, free, n, method, meta):
+    def _annotate(self, frame, slots, status, probs, truth, rec, clock, free, n, method, meta):
         vis = frame.copy()
         overlay = vis.copy()
         for i, s in enumerate(slots):
             pts = np.round(np.asarray(s["poly"], np.float32)).astype(np.int32)
-            col = (60, 60, 235) if shown[i] else (80, 220, 80)
+            col = COLORS[status[i]]
             cv2.fillPoly(overlay, [pts], col)
         cv2.addWeighted(overlay, 0.28, vis, 0.72, 0, vis)
         scale = max(0.35, min(0.6, vis.shape[1] / 1900))
         for i, s in enumerate(slots):
             pts = np.round(np.asarray(s["poly"], np.float32)).astype(np.int32)
-            col = (60, 60, 235) if shown[i] else (80, 220, 80)
+            col = COLORS[status[i]]
             thick = 2
             if i == rec and not self.cfg.get("local"):
                 col, thick = (0, 220, 255), 4
@@ -668,7 +727,7 @@ class Engine:
             label = f"{s['id']} {int(probs[i] * 100)}%"
             cv2.putText(vis, label, (cx - 28, cy), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 3, cv2.LINE_AA)
             cv2.putText(vis, label, (cx - 28, cy), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 1, cv2.LINE_AA)
-            if truth is not None and truth[i] is not None and truth[i] != shown[i]:
+            if truth is not None and truth[i] is not None and status[i] != "uncertain" and truth[i] != (status[i] == "occupied"):
                 cv2.drawMarker(vis, (cx, cy + 16), (0, 0, 255), cv2.MARKER_TILTED_CROSS, 14, 2)
         if rec is not None and not self.cfg.get("local"):
             ex, ey = map(int, self.entrance)

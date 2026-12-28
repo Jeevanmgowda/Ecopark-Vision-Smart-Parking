@@ -773,3 +773,23 @@ def ensure_models(log=print):
     log("No trained models found - running quick simulator training (first run only) ...")
     run_training(include_sim=True, sim_frames=250, epochs=4, log=log)
     return True
+
+
+# ---------------------------------------------------------------- generated datasets
+def load_generated(folder=None):
+    """(X, y, source, split) of trusted samples in datasets/generated: ground truth and human-verified only.
+    Model predictions, uncertain and unlabelled samples never reach training."""
+    import cv2
+
+    from .dataset import TRUSTED, root
+    X, y, src, part = [], [], [], []
+    for f in sorted((folder or root()).glob("ds_*/manifest.json")):
+        for s in json.loads(f.read_text(encoding="utf8"))["samples"]:
+            if s["label_source"] not in TRUSTED or s["label"] not in ("available", "occupied"):
+                continue
+            img = cv2.imdecode(np.frombuffer((f.parent / s["image"]).read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+            X.append(img if img.shape[:2] == (64, 64) else cv2.resize(img, (64, 64), interpolation=cv2.INTER_AREA))
+            y.append(int(s["label"] == "occupied"))
+            src.append(s["source"])
+            part.append(s["split"])
+    return (np.stack(X) if X else np.zeros((0, 64, 64, 3), np.uint8)), np.array(y, np.int64), np.array(src), np.array(part)

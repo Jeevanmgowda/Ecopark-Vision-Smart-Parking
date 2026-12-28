@@ -33,7 +33,7 @@ describe('BayEditor', () => {
     render(<BayEditor onClose={onClose} />)
 
     expect(await screen.findByText(/1 bays/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save layout' }))
 
     await waitFor(() => {
       expect(mockApi).toHaveBeenCalledWith(

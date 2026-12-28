@@ -27,7 +27,7 @@ export default function Overview() {
   return (
     <div className="stack">
       <Metrics six>
-        <Metric label="Available bays" tone="free" value={<>{st.free} <small>of {st.total}</small></>} note={st.free === 0 ? 'The lot is full' : r < .15 ? 'Running low' : undefined} />
+        <Metric label="Available bays" tone="free" value={<>{st.free} <small>of {st.total}</small></>} note={st.occupancy === 1 ? 'The lot is full' : st.free === 0 ? 'No confirmed free bays' : r < .15 ? 'Running low' : undefined} />
         <Metric label="Occupancy" value={pct(st.occupancy)} note={f30 != null ? `${pct(f30)} expected in 30 min` : undefined} />
         <Metric label="Revenue today" value={money(sym, b.revenue_today)} note={`+${money(sym, b.revenue_accrued)} from parked vehicles`} />
         <Metric label="Vehicles today" value={b.entries_today} note={`${b.sessions_today} exits, ${b.parked_now} parked`} />

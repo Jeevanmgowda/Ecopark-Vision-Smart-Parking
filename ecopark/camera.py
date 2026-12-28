@@ -6,6 +6,7 @@ Every source returns (frame_bgr, truth_or_None, meta). `truth` is aligned with
 for any user-chosen layout via IoU matching.
 """
 import glob
+import hashlib
 import json
 import os
 import time
@@ -27,6 +28,9 @@ class VideoSource:
             raise RuntimeError(f"Cannot open video source: {src}")
         self.name = name or (os.path.basename(str(src)) if not str(src).isdigit() else f"Webcam {src}")
         self.key = os.path.splitext(os.path.basename(str(src)))[0] if not str(src).isdigit() else f"webcam{src}"
+        if "://" in str(src):
+            # Many cameras end in /stream: the whole address identifies one, or they would share a layout.
+            self.key = f"{self.key or 'stream'}-{hashlib.sha256(str(src).encode()).hexdigest()[:10]}"
         self.live = str(src).isdigit() or str(src).startswith(("rtsp://", "http://", "https://"))
         fps = self.cap.get(cv2.CAP_PROP_FPS) or 0
         self.fps = target_fps

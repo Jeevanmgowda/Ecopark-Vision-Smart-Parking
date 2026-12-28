@@ -1,5 +1,6 @@
 import type { Source } from "./Library";
 import type { Config } from "./Preferences";
+import type { Shape } from "./bayShape";
 
 export type Bay = {
   id: string;
@@ -27,7 +28,7 @@ export type Profile = {
   /** 1 when signing in also needs a code from an app. */
   factor?: number;
 };
-export type Shape = { id: string; poly: number[][]; type: string };
+export type { Shape } from "./bayShape";
 export type Snapshot = {
   postgres?: boolean;
   source?: Source;
@@ -69,7 +70,11 @@ export type Snapshot = {
     method: string;
     clock: string;
     frame_size: number[];
+    /** Null until the camera delivers its first frame. */
     source: { name: string; kind?: string };
+    /** "changed" while the camera no longer shows the calibrated view. */
+    view?: string;
+    needs_review?: number;
     accuracy: Record<string, { accuracy: number }>;
   };
 };
