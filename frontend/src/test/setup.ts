@@ -13,3 +13,8 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
     disconnect() {}
   }
 }
+
+// jsdom has no media queries: behave like a wide, light screen.
+window.matchMedia ??= (media: string) => ({
+  media, matches: false, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false,
+})

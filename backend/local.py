@@ -14,6 +14,7 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -31,12 +32,14 @@ from ecopark.engine import Engine
 from ecopark.layout import centroid
 from ecopark.storage import Store
 
+from . import environment, monitor, twofactor
 from . import preferences as prefs
 from .bays import Bay, Host, bay_routes, check_layout, classifier_for
 from .shared import Shared
 from .parking import ACTIVE, Parking, require
 from .postgres import configured_url
-from .security import browser_headers, camera_url, session_key, video_signature
+from .security import browser_headers, cache_policy, camera_url, session_key, video_signature
+from .training import Trainer
 
 ROOT = Path(path())
 DATA = Path(os.environ.get("ECOPARK_RUNTIME_DIR", ROOT / "data"))
@@ -45,12 +48,22 @@ VIDEOS = ROOT / "uploads"
 DIST = ROOT / "frontend/dist"
 lock = threading.RLock()
 attempts = defaultdict(deque)
+# Seconds an entrance code still works after the display moved on: time to walk through
+# scanning it, choosing a space and confirming.
+GRACE = 120
+# Requests a minute from one address, counted by each instance. Sign-in and password
+# attempts are counted in the database instead, across all instances: see throttle.
+LIMITS = {"scan": 120, "reserve": 30, "upload": 30, "report": 10}
 # The hosting proxy rejects request bodies over 4.5 MB before they reach the app.
-UPLOAD_LIMIT = 4_000_000 if os.getenv("ECOPARK_CONTAINER") == "1" else 250_000_000
+HOSTED = os.getenv("ECOPARK_CONTAINER") == "1"
+UPLOAD_LIMIT = 4_000_000 if HOSTED else 250_000_000
+PICTURE_LIMIT = 1_000_000
+NO_HARDWARE = "The online server has no camera of its own. Choose “Webcam (this device)” instead."
 
 
 class Lot:
     def __init__(self):
+        self.flags = environment.flags()
         DATA.mkdir(exist_ok=True)
         VIDEOS.mkdir(exist_ok=True)
         cv2.setNumThreads(3)
@@ -94,6 +107,10 @@ class Lot:
                     (
                         DATA / ("postgres-admin.txt" if self.pg else "local-admin.txt")
                     ).write_text(password)
+                if os.getenv("VERCEL_ENV") == "preview":
+                    from .container import rotate_admin
+
+                    rotate_admin(self.store)
         self.metrics = json.loads((MODELS / "metrics.json").read_text())
         self.demand = (
             joblib.load(MODELS / "demand.joblib")
@@ -101,7 +118,7 @@ class Lot:
             else {}
         )
         self.sim = None
-        self.engine = None
+        self.engine = self.picture = None
         self.camera = "replay"
         self.fresh_at = 0
         self.code = ""
@@ -112,12 +129,28 @@ class Lot:
         self.running = True
         self.shared = Shared(self, open_engine, camera_lock, lock) if self.pg else None
         self.thread = None
+        self.arrivals = {}
+        self.changes = 0
+        self.public = {}  # what signed-out visitors see: {(lot, display): (time, JSON)}
         if self.shared:
+            self.db.lock_down()
             return
         with self.store.transaction():
             self.tick()
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
+
+    def report(self, source, exc):
+        """Log a failure and add it to the administrator's list, if the database answers."""
+        kind, place = type(exc).__name__, monitor.where(exc)
+        key = ""
+        try:
+            with lock:
+                key = monitor.record(self.store, source, kind, place)
+        except (psycopg.Error, sqlite3.Error, RuntimeError):
+            pass  # still in the log below
+        monitor.log("error", "error", source=source, kind=kind, place=place, ref=key)
+        return key
 
     def spawn(self):
         self.worker = subprocess.Popen(
@@ -169,9 +202,18 @@ class Lot:
                     self.tick(sync=False)
             time.sleep(0.055)
 
+    def accepts(self, code, now):
+        """The code on the entrance display, or one it showed within the last GRACE seconds."""
+        shown = [*self.samples.get("codes", []), [self.code, self.until]]
+        return bool(code) and any(code == c and now < until + GRACE for c, until in shown)
+
     def tick(self, action="", value=None, sync=True):
         now = time.time()
         if now >= self.until:
+            if self.code:
+                # Kept in samples, which every replica shares and older releases ignore.
+                past = [c for c in self.samples.get("codes", []) if now < c[1] + GRACE]
+                self.samples["codes"] = [*past, [self.code, self.until or now]]
             self.code = f"{secrets.randbelow(1000000):06d}"
             self.until = now + self.config.rotation
         if sync:
@@ -316,7 +358,8 @@ class Lot:
                 lot,
             )
             queries["profile"] = (
-                "SELECT name,email,vehicle,preference FROM accounts WHERE email=?",
+                """SELECT name,email,vehicle,preference,(SELECT COUNT(*) FROM second_factor f
+                WHERE f.email=accounts.email AND active=1) AS factor FROM accounts WHERE email=?""",
                 owner,
             )
         if role in ("admin", "staff"):
@@ -358,6 +401,7 @@ class Lot:
             "lot": lot,
             "role": role,
             "history": records.get("history", []),
+            "flags": self.flags,
         }
         if role in ("admin", "staff"):
             result.update(
@@ -438,6 +482,7 @@ class Lot:
 async def lifespan(app):
     global site
 
+    environment.validate()
     app.state.public_url = os.getenv("ECOPARK_PUBLIC_URL", "").rstrip("/")
     backend = (
         os.getenv("ECOPARK_BACKEND_URL", "").rstrip("/")
@@ -448,9 +493,13 @@ async def lifespan(app):
         urlsplit(origin).netloc for origin in (app.state.public_url, backend) if origin
     }
     site = Lot()
+    # The hosted container is short-lived and its models are baked in, so only the desktop app trains.
+    site.trainer = None if os.getenv("ECOPARK_CONTAINER") == "1" else Trainer(ROOT, DATA)
     try:
         yield
     finally:
+        if site.trainer:
+            site.trainer.stop()
         site.running = False
         if site.thread:
             site.thread.join(timeout=3)
@@ -518,8 +567,12 @@ def client(request):
     return request.client.host
 
 
+def throttle(request, key):
+    with lock:
+        prefs.throttle(site.store, f"{key}|{client(request)}", 15, 60)
+
+
 def limit(request, key):
-    # shortcut: counters are per instance, so N instances allow N x 15/min; move to Postgres if that matters.
     now = time.time()
     address = client(request)
     if len(attempts) >= 4096:
@@ -534,7 +587,7 @@ def limit(request, key):
     q = attempts[(address, key)]
     while q and now - q[0] > 60:
         q.popleft()
-    require(len(q) < 15, "Try again in a minute.", 429)
+    require(len(q) < LIMITS.get(key, 15), "Try again in a minute.", 429)
     q.append(now)
 
 
@@ -544,6 +597,7 @@ async def database_unavailable(request, exc):
         '{"detail":"PostgreSQL unavailable. Check the connection and refresh before retrying."}',
         503,
         media_type="application/json",
+        headers={"Retry-After": "2"},
     )
 
 
@@ -566,7 +620,12 @@ async def protect(request, call_next):
         ):
             return Response(status_code=411)
         upload_path = request.url.path in ("/local/upload", "/local/bays/collection")
-        if int(length) > (UPLOAD_LIMIT + 65_536 if upload_path else 131072):
+        most = {
+            "/local/upload": UPLOAD_LIMIT + 65_536,
+            "/local/bays/collection": UPLOAD_LIMIT + 65_536,
+            "/local/webcam": PICTURE_LIMIT + 4096,
+        }
+        if int(length) > most.get(request.url.path, 131072):
             return Response(status_code=413)
         if upload_path:
 
@@ -581,10 +640,78 @@ async def protect(request, call_next):
                 await run_in_threadpool(authorize_upload)
             except HTTPException as exc:
                 return Response(status_code=exc.status_code)
-    result = await call_next(request)
-    if request.url.path.startswith("/local/"):
-        result.headers["Cache-Control"] = "no-store"
+    started = time.perf_counter()
+    try:
+        result = await call_next(request)
+    except Exception as exc:  # anything a route did not expect
+        from starlette.concurrency import run_in_threadpool
+
+        key = await run_in_threadpool(site.report, "server", exc)
+        note = f" It was recorded as {key}." if key else ""
+        result = Response(
+            json.dumps({"detail": "Something went wrong on the server." + note}),
+            500,
+            media_type="application/json",
+        )
+    took = round(1000 * (time.perf_counter() - started))
+    if result.status_code >= 500 or took > 5000:
+        monitor.log(
+            "request", "warning", method=request.method, path=request.url.path[:80],
+            status=result.status_code, ms=took,
+        )
+    if request.method == "POST" and request.url.path not in ("/local/webcam", "/local/errors"):
+        site.changes += 1
+        site.public.clear()
+    result.headers["Cache-Control"] = cache_policy(request.url.path, result.status_code)
     return browser_headers(result)
+
+
+@app.get("/local/health")
+def health():
+    """The process answers. Touches nothing else, so a database outage never restarts it."""
+    return {"status": "ok", "release": os.getenv("VERCEL_GIT_COMMIT_SHA", "")[:7]}
+
+
+@app.get("/local/ready")
+def ready():
+    """Able to serve visitors: database, simulator and models."""
+    checks = {"database": False, "simulator": False, "models": bool(site.metrics)}
+    if lock.acquire(timeout=5):
+        try:
+            checks["simulator"] = site.worker.poll() is None
+            checks["database"] = bool(site.rows("SELECT 1 AS ok"))
+        except (psycopg.Error, sqlite3.Error):
+            pass
+        finally:
+            lock.release()
+    good = all(checks.values())
+    return Response(
+        json.dumps({"ready": good, **checks}), 200 if good else 503, media_type="application/json"
+    )
+
+
+class Report(BaseModel):
+    model_config = {"extra": "forbid"}
+    kind: str = Field(max_length=60)
+    place: str = Field("", max_length=120)
+    message: str = Field("", max_length=400)
+
+
+@app.post("/local/errors")
+def browser_error(request: Request, body: Report):
+    require(site.flags["error_reports"], "Error reports are off.", 404)
+    with lock:
+        limit(request, "report")
+        key = monitor.record(site.store, "browser", body.kind, body.place, body.message)
+    monitor.log("error", "error", source="browser", kind=monitor.clean(body.kind, 60), ref=key)
+    return {"ref": key}
+
+
+@app.get("/local/errors")
+def errors(request: Request):
+    with lock:
+        gate(request)
+        return monitor.recent(site.store)
 
 
 @app.get("/local/state")
@@ -593,12 +720,25 @@ def state(request: Request, lot: str = "demo", display: bool = False):
     camera = site.shared and lot != "demo"
     if camera:
         site.shared.watch(lot)
+    # Everyone without a session sees the same thing, so requests within a moment share it.
+    anonymous = site.cookie not in request.cookies and not (
+        display and not app.state.public_url.startswith("https://")
+    )
+    if anonymous:
+        made, body = site.public.get((lot, display), (0, b""))
+        if time.time() - made < 0.25:
+            return Response(body, media_type="application/json")
+    changes = site.changes
 
     def read():
         with lock, site.transaction():
             user = ("", "guest") if display else identity(request)
             data = site.snapshot(lot, *user, time.time(), readonly=True)
-            waiting = not data["fresh"] or site.shared.superseded if camera else False
+            waiting = camera and not site.shared.pushed and (
+                site.shared.superseded
+                or not site.engine
+                or time.time() - site.engine.state["observed"] >= site.config.staleSeconds
+            )
             return data, camera and site.shared.connected and site.camera == lot and waiting
 
     data, stale = read()
@@ -627,6 +767,11 @@ def state(request: Request, lot: str = "demo", display: bool = False):
                 data.update(
                     code=site.code, until=site.until, base=request.app.state.public_url
                 )
+        if anonymous and not stale:
+            body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+            if changes == site.changes:  # nobody changed anything meanwhile
+                site.public[lot, display] = time.time(), body
+            return Response(body, media_type="application/json")
         return data
 
 
@@ -643,8 +788,28 @@ class Action(BaseModel):
     preference: str = Field("Nearest", max_length=40)
 
 
+def password_matches(email, password):
+    """Hashing is slow on purpose, so it must not hold up everyone else's requests."""
+    with lock:
+        user = site.rows("SELECT salt,digest FROM accounts WHERE email=?", email)
+    candidate = site.store.digest(password, user[0]["salt"] if user else "0" * 32)
+    return user[0]["digest"] if user and secrets.compare_digest(user[0]["digest"], candidate) else ""
+
+
 @app.post("/local/action")
 def action(body: Action, request: Request, response: Response):
+    proven = ""
+    if body.action in ("login", "register", "joinAdmin"):
+        throttle(request, "account")
+        if body.action == "login":
+            email = body.email.lower().strip()
+            proven = password_matches(email, body.password)
+            if proven and body.code:
+                # Only someone with the password gets here, so this cannot lock others out.
+                with lock:
+                    prefs.throttle(site.store, "code|" + email, 10, 900)
+            if not proven:
+                monitor.log("sign_in_refused", "warning")
     with (
         lock,
         (
@@ -660,23 +825,26 @@ def action(body: Action, request: Request, response: Response):
         require(lot in ("demo", "live", "replay"), "Invalid lot", 400)
         email = body.email.lower().strip()
         if a in ("login", "register", "joinAdmin"):
-            limit(request, "account")
             if a == "joinAdmin":
                 prefs.join_admin(
                     site.store, email, body.code, body.password, body.name.strip()
                 )
             elif a == "register":
+                require(site.flags["registration"], "New accounts are paused.", 403)
                 site.store.account(email, body.password, body.name.strip())
             else:
-                user = site.rows("SELECT * FROM accounts WHERE email=?", email)
-                candidate = site.store.digest(
-                    body.password, user[0]["salt"] if user else "0" * 32
-                )
+                # The digest must still be the one that was checked, not a newer password's.
                 require(
-                    user and secrets.compare_digest(user[0]["digest"], candidate),
+                    proven
+                    and site.rows(
+                        "SELECT 1 FROM accounts WHERE email=? AND digest=?", email, proven
+                    ),
                     "Invalid account or password.",
                     401,
                 )
+                if twofactor.active(site.store, email):
+                    require(body.code, "Enter the 6-digit code from your authenticator app.", 428)
+                    twofactor.check(site.store, email, body.code)
             if role == "guest" and owner.startswith("guest-"):
                 try:
                     site.db.execute(
@@ -730,8 +898,10 @@ def action(body: Action, request: Request, response: Response):
             if a in ("redeem", "check"):
                 limit(request, "scan")
             data = site.snapshot(lot, owner, role, now)
+            if a == "redeem" and role in ("admin", "staff"):
+                site.store.identify(lot, v)
             require(data["fresh"] or a in ("cancel", "release"), "Feed unavailable.")
-            site.store.act(
+            checked = site.store.act(
                 lot,
                 owner,
                 a,
@@ -740,13 +910,18 @@ def action(body: Action, request: Request, response: Response):
                 data["free"],
                 data["minutes"],
                 role in ("admin", "staff"),
-                now < site.until and v == site.code,
+                site.accepts(v, now),
             )
             site.snapshot(lot, owner, role, now)
+            if checked:
+                return {"ok": True, "pass": checked}
         else:
             gate(request)
             if a == "minutes":
-                require(v.isdigit() and 1 <= int(v) <= 120, "Choose 1–120 minutes.")
+                require(
+                    v.isascii() and v.isdigit() and 1 <= int(v[:4]) <= 120,
+                    "Choose 1–120 minutes.",
+                )
                 site.db.execute("UPDATE settings SET minutes=?", (int(v),))
             elif a == "staff":
                 require(v in ("driver", "staff"), "Invalid role")
@@ -769,6 +944,7 @@ def action(body: Action, request: Request, response: Response):
                     site.engine.control({"method": v})
             else:
                 require(lot == "demo", "Simulator only", 400)
+                require(a != "speed" or v in ("0.5", "1", "2", "3"), "Unknown speed.", 400)
                 if a == "reset":
                     for table in ("bookings", "samples", "events"):
                         site.db.execute(f"DELETE FROM {table} WHERE lot='demo'")
@@ -780,8 +956,8 @@ def action(body: Action, request: Request, response: Response):
 
 @app.post("/local/security")
 def security(request: Request, response: Response, body: prefs.SecurityForm):
+    throttle(request, "password")
     with lock, site.store.transaction():
-        limit(request, "password")
         email = body.email.strip().lower()
         if body.action == "reset":
             prefs.redeem(site.store, email, body.code.strip(), body.password)
@@ -793,7 +969,23 @@ def security(request: Request, response: Response, body: prefs.SecurityForm):
                 (owner, session_key(request.cookies[site.cookie])),
             )
             return {"message": "Signed out other devices."}
+        if body.action == "factorConfirm":
+            twofactor.check(site.store, owner, body.code, confirm=True)
+            site.db.execute(
+                "DELETE FROM tokens WHERE owner=? AND token<>?",
+                (owner, session_key(request.cookies[site.cookie])),
+            )
+            monitor.log("two_factor_on", role=role)
+            return {"message": "Two-step sign-in is on. Other devices were signed out."}
         prefs.verify(site.store, owner, body.current)
+        if body.action == "factorStart":
+            require(site.flags["two_factor"], "Two-step sign-in is not available yet.", 403)
+            return twofactor.start(site.store, owner)
+        if body.action == "factorOff":
+            twofactor.check(site.store, owner, body.code)
+            twofactor.remove(site.store, owner)
+            monitor.log("two_factor_off", "warning", role=role)
+            return {"message": "Two-step sign-in is off."}
         if body.action in ("invite", "backup"):
             require(role == "admin", "Administrator required.", 403)
             return {"code": prefs.admin_code(site.store, owner, body.action, email)}
@@ -804,6 +996,7 @@ def security(request: Request, response: Response, body: prefs.SecurityForm):
         require(body.current != body.password, "Choose a different password.", 400)
         prefs.replace_password(site.store, owner, body.password)
         issue(response, owner)
+        monitor.log("password_changed", role=role)
         return {"message": "Password changed. Other devices were signed out."}
 
 
@@ -854,7 +1047,7 @@ def backup(request: Request):
     with lock:
         gate(request)
         require(not site.pg, "Use your PostgreSQL backup tools.", 400)
-        limit(request, "backup")
+        prefs.throttle(site.store, "backup", 15, 60)
         location = DATA / "backups"
         location.mkdir(exist_ok=True)
         filename = location / (
@@ -872,6 +1065,7 @@ def backup(request: Request):
                 copy.execute("DELETE FROM tokens")
                 copy.execute("DELETE FROM recovery")
                 copy.execute("DELETE FROM invitations")
+                copy.execute("DELETE FROM second_factor")
             require(
                 copy.execute("PRAGMA quick_check").fetchone()[0] == "ok",
                 "Backup check failed.",
@@ -919,11 +1113,15 @@ def emissions(
     """Modeled search emissions of observed arrivals. offset: viewer's minutes ahead of UTC."""
     require(lot in ("demo", "live", "replay"), "Unknown lot", 404)
     model = EmissionsModel(load_config())
+    since = int(time.time()) - days * 86400
     with lock:
         gate(request)
+        # A long history takes a second to read and barely changes, so reuse it briefly.
+        kept = site.arrivals.get((lot, days, offset))
+        fresh = kept and time.time() - kept[0] < 300
         # Each rise in occupied bays is an arrival. Readings pause when nobody uses the
         # hosted app, so a change across a gap says nothing about when cars arrived.
-        rows = site.rows(
+        rows = kept[1] if fresh else site.rows(
             """SELECT hour,before,capacity,SUM(CASE WHEN used>before THEN used-before ELSE 0 END) AS arrivals,
                  SUM(ts-earlier) AS observed
                FROM (SELECT ts,used,capacity,(ts+?)/3600 AS hour,LAG(used) OVER w AS before,
@@ -933,8 +1131,12 @@ def emissions(
                GROUP BY hour,before,capacity""",
             offset * 60,
             lot,
-            int(time.time()) - days * 86400,
+            since,
         )
+        if not fresh and days > 1:
+            if len(site.arrivals) >= 32:
+                site.arrivals.clear()
+            site.arrivals[lot, days, offset] = time.time(), rows
         with site.transaction():
             bays, _ = site.bays(lot)
     distances = [b["distance"] for b in bays]
@@ -983,6 +1185,35 @@ def upload(request: Request, video: UploadFile):
     return {"name": dest.name}
 
 
+@app.post("/local/webcam")
+def webcam(request: Request, picture: UploadFile):
+    """The newest picture from the administrator's own camera, sent by their browser."""
+    require(site.flags["webcam"], "The webcam is switched off for now.", 403)
+    with lock:
+        gate(request)
+    require(0 < (picture.size or 0) <= PICTURE_LIMIT, "The picture is too large.", 400)
+    jpeg = picture.file.read()
+    image = (
+        cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if jpeg.startswith(b"\xff\xd8")
+        else None
+    )
+    require(image is not None and max(image.shape) <= 1920, "Cannot read the picture.", 400)
+    if site.shared:
+        with lock:
+            used = site.shared.push(jpeg)
+    else:
+        site.picture = (time.time(), jpeg)
+        used = bool(site.engine) and site.engine.source["kind"] == "browser"
+    return {"used": used}  # false once another source is connected, so the browser can stop
+
+
+def newest_picture(after):
+    if site.shared:
+        return site.shared.newest(after)
+    return site.picture if site.picture and site.picture[0] > after else None
+
+
 def materialize(name, db=None):
     dest = VIDEOS / name
     if not dest.exists():
@@ -1013,6 +1244,7 @@ def open_engine(spec, lot, db=None):
     if kind == "video" and Path(spec["path"]).name.startswith("upload_"):
         materialize(Path(spec["path"]).name, db)
     engine = Engine(cfg=engine_config(), store=Store(str(DATA / f"observations-{lot}.db")))
+    engine.pictures = newest_picture
     try:
         ok, _ = engine.set_source(spec)
         require(ok, "Camera returned no frames.")
@@ -1060,7 +1292,7 @@ def source(request: Request, body: Action):
                     site.shared.select(site.camera, None, None)
                     return {"lot": site.camera}
                 previous = site.engine
-                site.engine = None
+                site.engine = site.picture = None
         if kind == "disconnect":
             if previous:
                 previous.stop()
@@ -1082,7 +1314,8 @@ def source(request: Request, body: Action):
             )
             spec["path"] = str(VIDEOS / v)
         elif kind == "webcam":
-            require(v.isdigit() and int(v) < 20, "Invalid camera number.")
+            require(v in map(str, range(20)), "Invalid camera number.")
+            require(not HOSTED, NO_HARDWARE)
             spec["index"] = int(v)
         elif kind == "url":
             spec["url"] = camera_url(v)
@@ -1090,7 +1323,9 @@ def source(request: Request, body: Action):
             require(v in ("UFPR04", "UFPR05", "PUCPR"), "Invalid camera.")
             spec["lot"] = v
         else:
-            require(kind == "picamera", "Unknown camera type.")
+            require(kind in ("picamera", "browser"), "Unknown camera type.")
+            require(kind == "browser" or not HOSTED, NO_HARDWARE)
+            require(kind != "browser" or site.flags["webcam"], "The webcam is switched off for now.")
         with lock, site.transaction(write=True):
             may_switch(lot, spec)
         engine = open_engine(spec, lot)
@@ -1110,6 +1345,8 @@ def source(request: Request, body: Action):
                 return {"lot": lot}
             site.camera = lot
             site.engine = engine
+            if kind != "browser":
+                site.picture = None
             engine.start()
         if old:
             old.stop()
@@ -1117,14 +1354,21 @@ def source(request: Request, body: Action):
 
 
 @app.get("/local/frame")
-def frame(request: Request, raw: bool = False):
+def frame(request: Request, raw: bool = False, after: float = 0.0):
     with lock:
         gate(request)
         e = site.engine
     if site.shared:
-        return Response(site.shared.frame(raw), media_type="image/jpeg")
-    require(e and e.raw is not None, "Camera loading", 404)
-    return Response(e.snapshot_jpeg() if raw else e.jpeg, media_type="image/jpeg")
+        stamp, image = site.shared.frame(raw, after)
+    else:
+        require(e and e.raw is not None, "Camera loading", 404)
+        stamp, image = e.state.get("observed", 0.0), None
+        if stamp != after:
+            image = e.snapshot_jpeg() if raw else e.jpeg
+    headers = {"X-Frame": repr(float(stamp))}
+    if image is None:
+        return Response(status_code=204, headers=headers)
+    return Response(image, media_type="image/jpeg", headers=headers)
 
 
 @app.get("/local/detect")
@@ -1137,6 +1381,27 @@ def detect(request: Request):
     require(e and e.raw is not None, "No image.")
     slots, _ = e.hough_preview()
     return slots
+
+
+@app.get("/local/train")
+def training(request: Request):
+    with lock:
+        gate(request)
+    return {"available": True, **site.trainer.status()} if site.trainer else {"available": False}
+
+
+class Training(BaseModel):
+    model_config = {"extra": "forbid"}
+    folder: str = Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")
+
+
+@app.post("/local/train")
+def train(request: Request, body: Training):
+    with lock:
+        gate(request)
+    require(site.trainer, "Train on the desktop app, then deploy the new model.", 409)
+    site.trainer.start(body.folder)
+    return {"ok": True}
 
 
 @app.post("/local/layout")
@@ -1201,9 +1466,19 @@ if (DIST / "assets").exists():
 @app.get("/{route:path}")
 def index(route: str):
     require(route in ("", "driver", "display", "admin", "staff"), "Unknown page", 404)
-    return Response(
+    return Response(page((DIST / "index.html").stat().st_mtime_ns), media_type="text/html")
+
+
+@lru_cache(1)
+def page(built):
+    # The dashboards load right after the entry script. Naming them here saves a round trip.
+    links = "".join(
+        f'<link rel="modulepreload" href="/assets/{f.name}">'
+        for f in (DIST / "assets").glob("Local-*.js")
+    )
+    return (
         (DIST / "index.html")
         .read_text(encoding="utf8")
-        .replace('<html lang="en">', '<html lang="en" data-local="true">'),
-        media_type="text/html",
+        .replace('<html lang="en">', '<html lang="en" data-local="true">')
+        .replace("</head>", links + "</head>")
     )

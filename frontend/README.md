@@ -1,32 +1,31 @@
-# React + TypeScript + Vite
+# EcoPark Vision frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+One Vite project builds two React apps. `src/main.tsx` picks one.
 
-Currently, two official plugins are available:
+| App | Entry | Shown when |
+|---|---|---|
+| Parking dashboards (home, driver, admin, attendant, entrance display, library) | `src/parking/Local.tsx` | The page has `data-local` (added by `backend.local`) or `VITE_ECOPARK_DASHBOARDS=1` |
+| Operator console (Supabase sign-in) | `src/App.tsx` | Otherwise |
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+`VITE_ECOPARK_HOSTED=1` also limits the dashboards to what the hosted demo offers.
 
-## React Compiler
+## Design system
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- `src/styles/tokens.css`: colours for both themes, type, radii, shadows and control size. Change colours here only.
+- `src/styles/ui.css`: buttons, fields, cards, badges, tables, dialogs, charts.
+- `src/styles/shell.css`: top bar, sidebar, page columns, settings layout.
+- `src/ui/`: shared components. Use `Button` (blocks repeat clicks while a promise runs), `Dialog`, `toast()` and `ask()`.
+- `public/assets/theme.js` sets the theme before the first paint. It is a separate file because the content security policy forbids inline scripts.
+- Fonts (Geist and Overpass, both OFL) are bundled, so the app stays usable offline.
 
-## Expanding the Oxlint configuration
+## Commands
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```
+npm run dev       # console with hot reload
+npm run lint
+npm test          # unit tests
+npm run build     # type check and build to dist/
+npx playwright test
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Build before running Playwright. It starts `backend.local` with an empty temporary database for the dashboards and mocks Supabase and the processing server for the console. Set `E2E_PYTHON` to an interpreter with `requirements.txt` installed, and `E2E_CHROME` to use your own Chromium. `e2e/app.spec.ts` needs a real console backend and runs only with `E2E_LIVE=1`.

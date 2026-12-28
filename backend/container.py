@@ -10,6 +10,16 @@ import uvicorn
 
 def configure():
     env = os.environ
+    env["ECOPARK_CONTAINER"] = "1"
+    env["ECOPARK_BACKEND_URL"] = ""
+    if env.get("VERCEL_ENV") == "preview":
+        # Staging never touches production: forget its credentials, use a temporary database.
+        for key in list(env):
+            if key.startswith(("ECOPARK_DATABASE", "DATABASE_", "POSTGRES", "PG", "NEON_", "AWS_")):
+                del env[key]
+        env["ECOPARK_STORAGE"] = "sqlite"
+        env["ECOPARK_PUBLIC_URL"] = "https://" + env["VERCEL_URL"]
+        return
     url = (
         env.get("ECOPARK_DATABASE_URL")
         or env.get("DATABASE_URL")
@@ -33,18 +43,7 @@ def configure():
         url = urlsplit(url)._replace(query="", fragment="").geturl()
     env["ECOPARK_STORAGE"] = "postgres"
     env["ECOPARK_DATABASE_URL"] = url
-    env["ECOPARK_CONTAINER"] = "1"
     env["ECOPARK_PUBLIC_URL"] = "https://ecopark-vision-smart-parking.vercel.app"
-    env["ECOPARK_BACKEND_URL"] = ""
-    if env.get("VERCEL_ENV") == "preview":
-        from .postgres import Postgres
-
-        with Postgres.open_connection(url, False) as db:
-            db.execute("SELECT 1").fetchone()
-        print("Preview Neon connection verified", flush=True)
-        # No production migrations, simulator lock or account writes from a preview.
-        env["ECOPARK_STORAGE"] = "sqlite"
-        env["ECOPARK_PUBLIC_URL"] = "https://" + env["VERCEL_URL"]
 
 
 def rotate_admin(store):
@@ -54,6 +53,7 @@ def rotate_admin(store):
         return
     if not re.fullmatch(r"[0-9a-f]{32}[.][0-9a-f]{64}", value):
         raise RuntimeError("Invalid administrator rotation format")
+    store.db.execute("CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY)")
     marker = "admin_rotation:" + hashlib.sha256(value.encode()).hexdigest()
     changed = store.db.execute(
         "INSERT INTO migrations VALUES (?) ON CONFLICT DO NOTHING", (marker,)
@@ -69,6 +69,7 @@ def rotate_admin(store):
         raise RuntimeError("The primary administrator is missing")
     store.db.execute("DELETE FROM tokens WHERE owner='admin'")
     store.db.execute("DELETE FROM recovery WHERE email='admin'")
+    store.db.execute("DELETE FROM second_factor WHERE email='admin'")
 
 
 def import_accounts(store):

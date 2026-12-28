@@ -4,8 +4,9 @@
     python -m tools.train_generated --promote <folder>   # make a candidate live (the old model is kept)
 
 Only ground-truth and human-verified samples are used, split by recording. The candidate is compared with
-the live model on recordings it never saw and on the original held-out cameras, so that gains on a new lot
-cannot hide a loss elsewhere.
+the live model on recordings it never saw and on the original benchmark cameras, so that gains on a new lot
+cannot hide a loss elsewhere. For one fixed camera with labels from several days, tools/auto_train.py also
+tests by day and installs the model for that camera only.
 """
 import argparse
 import json
@@ -18,6 +19,7 @@ import numpy as np
 from ecopark import data_root
 from ecopark import training as t
 
+VAL, TEST = ("UFPR04", "CNR-EXT-camera8"), ("UFPR05", "CNR-EXT-camera9")  # as in tools/train_camera.py
 LIVE = Path("models/camera_real")
 OUT = Path("models/candidates")
 
@@ -29,22 +31,21 @@ def compare(X, y, models):
 def train(folder=None, epochs=6, generic=12000):
     import torch
 
-    from tools.train_camera import fit
+    from ecopark import parknet
     X, y, source, part = t.load_generated(folder)
     counts = {p: np.bincount(y[part == p], minlength=2).tolist() for p in ("train", "val", "test")}
     print("verified samples [available, occupied]:", counts, "recordings:", len(set(source)))
     if min(counts["train"]) < 20 or min(counts["test"]) < 5:
         raise SystemExit("Not enough verified data: 20 of each label are needed for training and 5 of each for testing. "
                          "Whole recordings go to one split, so label bays from several different recordings.")
-    torch.manual_seed(42)
     rng = np.random.default_rng(42)
     with np.load(Path(data_root()) / "patches.npz", allow_pickle=False) as d:
-        split = np.load(LIVE / "split.npz")
-        pick = np.sort(rng.choice(split["train"], generic, replace=False))
-        held = np.sort(rng.choice(split["test"], 4000, replace=False))
-        allx, ally = d["X"], d["y"].astype(int)
-        check = np.sort(rng.choice(split["validation"], 3000, replace=False))
-        gX, gy, hX, hy, vX, vy = (a[i] for i in (pick, held, check) for a in (allx, ally))
+        group, allx, ally = d["group"].astype(str), d["X"], d["y"].astype(int)
+        # By camera name, not by the rows in split.npz: those only fit the crop cache they were made from.
+        val, held = np.isin(group, VAL), np.isin(group, TEST)
+        rest = ~val & ~held & np.array([not g.startswith(("VID-", "SIM", "AERIAL")) for g in group])
+        gX, gy, vX, vy, hX, hy = (x for m, n in ((rest, generic), (val, 3000), (held, 4000))
+                                  for i in [np.sort(rng.choice(np.flatnonzero(m), min(n, m.sum()), replace=False))] for x in (allx[i], ally[i]))
         del allx
     tr, va, te = (part == p for p in ("train", "val", "test"))
     # The best epoch is picked on new validation recordings plus the original validation cameras.
@@ -55,15 +56,17 @@ def train(folder=None, epochs=6, generic=12000):
     n = len(gX) + tr.sum() * again
     out = OUT / time.strftime("%Y%m%d_%H%M%S")
     out.mkdir(parents=True)
-    fit(data, labels, np.arange(n), np.arange(n, len(data)), epochs=epochs, init=LIVE / "best.pt", lr=0.001, out=out)
+    init = torch.load(LIVE / "best.pt", weights_only=True)
+    net, _ = parknet.fit(data, labels, np.arange(n), np.arange(n, len(data)), epochs, 0.001, init=init)
+    parknet.export(net, out / "cnn.onnx", data[n:n + 64])
     models = {"live": LIVE / "cnn.onnx", "candidate": out / "cnn.onnx"}
     report = {"created": out.name, "samples": counts, "recordings": {p: sorted(set(source[part == p])) for p in counts},
-              "unseen_recordings": compare(X[te], y[te], models), "original_held_out_cameras": compare(hX, hy, models)}
-    a, b = (report[k] for k in ("unseen_recordings", "original_held_out_cameras"))
+              "unseen_recordings": compare(X[te], y[te], models), "original_cameras": compare(hX, hy, models)}
+    a, b = (report[k] for k in ("unseen_recordings", "original_cameras"))
     report["recommended"] = bool(a["live"]["n"] >= 100 and a["candidate"]["accuracy"] > a["live"]["accuracy"]
                                  and b["candidate"]["accuracy"] >= b["live"]["accuracy"] - 0.005)
     (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf8")
-    for k in ("unseen_recordings", "original_held_out_cameras"):
+    for k in ("unseen_recordings", "original_cameras"):
         print(k, {m: round(r["accuracy"], 4) for m, r in report[k].items()}, "n =", report[k]["live"]["n"])
     print("candidate:", out, "| recommended" if report["recommended"] else "| keep the live model (needs 100+ unseen samples, a gain there and no loss elsewhere)")
     return report

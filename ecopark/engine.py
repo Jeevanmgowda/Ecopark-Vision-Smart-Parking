@@ -16,7 +16,7 @@ import numpy as np
 from . import load_config, path
 from .ai_model import OccupancyForecaster, SlotClassifiers, direction_hint
 from .calibrate import calibrate
-from .camera import PiCameraSource, PKLotReplaySource, VideoSource, pklot_lots
+from .camera import BrowserSource, PiCameraSource, PKLotReplaySource, VideoSource, pklot_lots
 from .detector import TemporalSmoother, ThresholdDetector, slot_patches
 from .display import EntryDisplay, sign_message
 from .emissions import EmissionsModel
@@ -162,7 +162,7 @@ class Engine:
                 self.status_msg = f"Error: {e}"
                 time.sleep(0.5)
             dt = time.time() - t0
-            self.fps_meas = 0.9 * self.fps_meas + 0.1 * (1.0 / max(dt, 1e-3))
+            self.fps_meas = 0.9 * self.fps_meas + 0.1 / max(dt, 1.0 / fps)
             time.sleep(max(0.0, 1.0 / fps - dt))
 
     # ================================================================ controls
@@ -202,6 +202,8 @@ class Engine:
                 new_src = VideoSource(src)
             elif kind == "dataset":
                 new_src = PKLotReplaySource(spec.get("lot", "UFPR04"))
+            elif kind == "browser":
+                new_src = BrowserSource(self.pictures)
             elif kind == "picamera":
                 new_src = PiCameraSource()
             else:
@@ -363,20 +365,11 @@ class Engine:
         if key != getattr(self, "_offsets_key", None):
             out = np.zeros(len(self.slots))
             self._camera = None
-            # A camera moved between days has several views; the first matching view wins.
-            views = [(c, v) for c in getattr(self.clf, "calibration", []) for v in c.get("views") or [c["polys"]]]
-            for cam, polys in views:
-                hits = {}
-                for i, s in enumerate(self.slots):
-                    best = max(range(len(polys)), key=lambda j: poly_iou(s["poly"], polys[j]))
-                    if poly_iou(s["poly"], polys[best]) >= 0.5:
-                        hits[i] = cam["offsets"][best]
-                # Only the same camera view: a few bays overlapping by chance must not count.
-                if len(hits) >= max(3, len(self.slots) / 2):
-                    self._camera = cam, sorted(hits)
-                    for i, o in hits.items():
-                        out[i] = o
-                    break
+            cam, hits = self.clf.match([s["poly"] for s in self.slots]) if self.clf else (None, {})
+            if cam:
+                self._camera = cam, sorted(hits)
+                for i, j in hits.items():
+                    out[i] = cam["offsets"][j]
             self._offsets_cache, self._offsets_key = out, key
         return self._offsets_cache
 
@@ -400,31 +393,42 @@ class Engine:
     def classify(self, frame, slots):
         """Occupied probability of every bay, per method."""
         probs = {}
-        if slots:
+        n = len(slots)
+        if n:
             patches = slot_patches(frame, slots, margin=self.cfg["detector"]["roi_margin"])
-            probs["threshold"], feats = self.thr.predict_proba(patches)
-            if self.clf is not None:
-                p = self.clf.predict_svm(patches)
-                if p is not None:
-                    probs["hog_svm"] = p
-                p = self.clf.predict_cnn(patches)
-                if p is not None:
-                    probs["cnn"] = p
             w = self.cfg["ensemble_weights"]
-            num = sum(w[k] * probs[k] for k in probs)
-            den = sum(w[k] for k in probs)
-            if den:
-                probs["ensemble"] = num / den
-                shift = self._offsets()
-                q = np.clip(probs["ensemble"], 1e-4, 1 - 1e-4)
-                z = np.log(q / (1 - q)) + shift
-                cam = self._camera and self._camera[0]
-                if cam and cam.get("net") is not None:
+            shift = self._offsets()
+            cam, own = self._camera or (None, [])
+            if not cam or cam.get("net") is None:
+                own = []
+            # The web app shows one method, so skip whatever cannot change its answer. The
+            # comparison dashboard still runs every method on every bay.
+            lean = (self.cfg.get("local") and self.method == "ensemble" and self.clf is not None
+                    and sum(w[k] for k in self.clf.available) > 0)
+            rest = np.setdiff1d(np.arange(n), own) if lean else np.arange(n)
+            general = {}
+            if not lean or w["threshold"]:
+                probs["threshold"], _ = self.thr.predict_proba(patches)
+                general["threshold"] = probs["threshold"][rest]
+            if self.clf is not None and len(rest):
+                some = [patches[i] for i in rest]
+                for name, predict in (("hog_svm", self.clf.predict_svm), ("cnn", self.clf.predict_cnn)):
+                    p = predict(some)
+                    if p is not None:
+                        general[name] = p
+                        if len(rest) == n:
+                            probs[name] = p
+            den = sum(w[k] for k in general)
+            if den or lean:
+                z = np.zeros(n)
+                if len(rest):
+                    q = np.clip(sum(w[k] * general[k] for k in general) / den, 1e-4, 1 - 1e-4)
+                    z[rest] = np.log(q / (1 - q)) + shift[rest]
+                if own:
                     # This camera has its own network: use it on its bays, at its own cutoff.
-                    idx = self._camera[1]
-                    own = np.clip(self.clf.predict_cnn([patches[i] for i in idx], cam["net"]), 1e-4, 1 - 1e-4)
+                    q = np.clip(self.clf.predict_cnn([patches[i] for i in own], cam["net"]), 1e-4, 1 - 1e-4)
                     c, k = cam["cnn_cutoff"], self.cfg.get("ensemble_threshold", 0.5)
-                    z[idx] = np.log(own / (1 - own)) - math.log(c / (1 - c)) + math.log(k / (1 - k))
+                    z[own] = np.log(q / (1 - q)) - math.log(c / (1 - c)) + math.log(k / (1 - k))
                 probs["ensemble"] = 1 / (1 + np.exp(-z))
         return probs
 

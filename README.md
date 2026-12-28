@@ -1,14 +1,28 @@
 # EcoPark Vision
 
+How many spaces are free in a parking lot right now? EcoPark Vision uses camera images to classify individual spaces and shares the occupancy count with drivers, entrance displays and staff.
+
+[Explore the camera library](https://ecopark-vision-smart-parking.vercel.app/?library=1) · [Local setup](docs/LOCAL.md) · [Contribute](CONTRIBUTING.md)
+
+## Try a recording
+
+1. Open the [camera dashboard](https://ecopark-vision-smart-parking.vercel.app/admin?lot=demo#Camera) and choose **Recording**.
+2. Select a clip and connect the source. Watch the occupancy count as cars enter or leave.
+3. Choose **Camera replay** on another dashboard to follow the same lot. **Demo lot** runs the simulator independently.
+
+## Data and deployment
+
 **[Browse the hosted camera library](https://ecopark-vision-smart-parking.vercel.app/?library=1)** · Explore 25 recordings, 3,985 PKLot photographs and 104,239 labeled parking crops. Web copies are compressed. The gallery distinguishes the model splits from excluded samples. Rebuild from the original local data and trained models with `python -m tools.export_web_replays`, `python -m tools.export_library videos` and `python -m tools.export_library` before building the frontend.
 
-On the [Vercel deployment](https://ecopark-vision-smart-parking.vercel.app/admin?lot=demo#Camera), open Camera, select Recording or PKLot photos and connect the source. Choose Camera replay in the other dashboards to see its occupancy. Choose Demo lot for the simulator. See [deployment notes](docs/CONTAINER.md). In Settings, use Team to invite an administrator. The recipient can use the invitation on the administrator login screen. Under Security, generate a recovery key and save it privately before you need to reset a forgotten password.
+For still images, choose **PKLot photos** in Camera. See [deployment notes](docs/CONTAINER.md). In Settings, use Team to invite an administrator. The recipient can use the invitation on the administrator login screen. Under Security, generate a recovery key and save it privately before you need to reset a forgotten password.
 
-**[Start the local prototype](docs/LOCAL.md)** · Run `Start-EcoPark.cmd` on this laptop. For a fresh install use `Start-EcoPark.cmd -Build`. Open [Driver](http://127.0.0.1:8077/driver), [Admin](http://127.0.0.1:8077/admin) and [Entrance](http://127.0.0.1:8077/display). The local system uses SQLite, trained camera models and a shared simulator. It works without Supabase credentials.
+**[Start the local prototype](docs/LOCAL.md)** · Run `Start-EcoPark.cmd` on Windows. For a fresh install use `Start-EcoPark.cmd -Build`. Open [Driver](http://127.0.0.1:8077/driver), [Admin](http://127.0.0.1:8077/admin) and [Entrance](http://127.0.0.1:8077/display). The local system uses SQLite, trained camera models and a shared simulator. It works without Supabase credentials.
 
 **[Use Neon PostgreSQL](docs/POSTGRES.md)** · Configure the direct server URL in `backend/.env` and run `Start-Postgres.cmd` for all four dashboards on port 8078. The offline demo remains separate on 8077.
 
 [Security review and hosting checklist](docs/SECURITY-REVIEW.md) · Read the network camera policy and display sign-in requirements before enabling network access.
+
+[Running it in production](docs/OPERATIONS.md) · Environment variables, release checklist, health checks, backups and rollback. The findings behind them are in the [production audit](docs/PRODUCTION-AUDIT.md).
 
 ## Original ParkSense AI cloud application
 
@@ -74,7 +88,7 @@ flowchart LR
 # 1. Python backend
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt -r backend\requirements.txt
-.\.venv\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cpu   # optional: CNN training
+.\.venv\Scripts\pip install -r requirements-train.txt   # optional: training models
 # 2. Paste the Supabase *secret* key into backend\.env  (Dashboard > Project Settings > API Keys)
 # 3. Create the owner login (password is saved to backend\initial_owner_password.txt if you leave it blank)
 .\.venv\Scripts\python -m backend.manage create-user owner@yourlot.com --name "Lot Owner" --role owner
@@ -121,6 +135,18 @@ On the first run the app trains the AI models on simulated data, which takes abo
 
 A demo video from an angled camera is included: `uploads/sample_parking_lot.mp4`. To regenerate it, run `python tools/make_sample_video.py`.
 
+## Train on your own camera
+
+1. Install the training tools once: `pip install -r requirements-train.txt`.
+2. Make a folder inside `training_data`, named after the camera (letters, digits, `-`, `_`). Put in either or both:
+   * photos with PKLot-style labels: `2026-01-31_08_00_00.jpg` beside `2026-01-31_08_00_00.xml`
+   * recordings with labels: `clip.mp4` beside `clip.truth.json`, which holds `{"polys": [[[x, y], ...4 corners], ...], "truth": [[0, 1, null, ...], ...]}`: one row per frame and one value per bay (0 free, 1 taken, null unknown)
+3. In the desktop app, sign in as administrator, open **Camera**, pick the folder and press **Train**. Or run `python -m tools.auto_train training_data/gate_camera`. Add `--dry-run` to score without installing.
+
+The trainer checks the files, skips duplicates and unlabelled bays, and splits the data by day. It fine-tunes the generic network on some days, picks the cutoff on others and scores once on test days it never used. The new model is installed only if it is more accurate than the one in use **and** shows no more taken bays as free. The files it replaces are kept in `data/model_backups`.
+
+Use at least three days, with both a full and an empty lot, from the camera's fixed position. With fewer days the split is by time, the same parked car can be in training and test, and the score is only a rough guide. Data without labels cannot be used, and no score guarantees every bay will be right. The hosted site cannot train: train on the desktop app, commit `models/camera_real`, and deploy.
+
 ## Training on real datasets
 
 ```powershell
@@ -136,23 +162,30 @@ python train.py --epochs 8                        # -> models/*.joblib, models/c
 * **PKLot** (licensed under **CC BY 4.0**): de Almeida, P. R. L., Oliveira, L. S., Britto, A. S., Silva, E. J., & Koerich, A. L. (2015), *PKLot – A robust dataset for parking lot classification*, *Expert Systems with Applications*, 42(11), 4937–4949. 12,416 images from 3 lots (PUCPR, UFPR04, UFPR05) in sunny, cloudy, and rainy weather.
 * **CNRPark+EXT**: Amato, G., Carrara, F., Falchi, F., Gennaro, C., Meghini, C., & Vairo, C. (2017), *Deep learning for decentralized parking lot occupancy detection*, *Expert Systems with Applications*, 72, 327–334. ~150k patches from 9 cameras.
 * The test split **holds out an entire parking lot** (UFPR05, or CNRPark-B), which shows how well the models generalise to a camera they have never seen.
-* **Per-camera adaptation (UFPR05, UFPR04, PUCPR).** Two offline tools fit a model for one known camera, using its labelled PKLot days split by day: fit days, and test days that include every day the bundled recordings come from.
-  * `python -m tools.calibrate_camera <CAMERA>` fits a per-bay correction for the generic ensemble and records the camera's bay outlines (UFPR04 was moved twice, so it has three views).
-  * `python -m tools.finetune_camera <CAMERA>` fine-tunes the CNN on half of the fit days plus 20,000 generic training patches, picks the epoch and cutoff on the other half, and writes `models/camera_real/cameras/<camera>_cnn.onnx`.
+* **Generic camera network (ParkNet).** `python -m tools.train_camera` trains a small residual network with squeeze-and-excitation attention that sees each bay both raw and contrast-normalised. Training adds simulated night, fog, rain, glare and shadow. UFPR04 and CNR-EXT 8 choose the epoch and blend; UFPR05 and CNR-EXT 9 are only scored. The blend is 65% network / 35% HOG-SVM at a 0.61 cutoff. On the same 23,580 test crops:
 
-  | Unseen days | Generic ensemble | Camera CNN |
+  | Cameras never seen in training | Previous ensemble | Current ensemble |
   |---|---|---|
-  | UFPR05 (14 days): accuracy / empty shown occupied / cars missed | 85.8% / 27.9% / 0.9% | 99.2% / 0.9% / 0.7% |
-  | UFPR04 (14 days) | 94.9% / 7.2% / 1.1% | 98.9% / 1.6% / 0.2% |
-  | PUCPR (19 days)\* | 99.1% / 1.4% / 0.3% | 99.7% / 0.2% / 0.3% |
+  | Accuracy | 92.2% | 96.2% |
+  | Free bays shown taken | 12.7% | 5.9% |
+  | Taken bays shown free | 3.1% | 1.8% |
+  | UFPR05 only: accuracy / free shown taken / taken shown free | 89.4% / 20.0% / 1.3% | 94.6% / 8.6% / 2.3% |
 
-  \*PUCPR is one of the generic models' training cameras, and its training patches were drawn from images on all days, so neither PUCPR column is a clean unseen-day estimate.
+  The shipped network is then refitted on every camera (`python -m tools.train_camera --final`), leaving out each camera's test days. No unseen camera is left to test that version, so the table is the estimate for a new camera.
+* **Per-camera models (UFPR05, UFPR04, PUCPR).** `python -m tools.auto_train <data>/PKLot/PKLot/PKLot/UFPR05 --name UFPR05` fine-tunes the generic network for one camera. The test days below, which include every day the bundled recordings come from, were not used to train or choose the current model.
 
-  The UFPR rows are same-camera, unseen-day results; the unseen-camera numbers above are for the generic models and are unchanged. The app uses a camera model only when at least half of a layout's bays match one of that camera's views, so other cameras are unaffected.
-* **Flicker filter.** A bay's shown state changes at once on a confident reading, and after 3 frames in a row on an unsure one. The old exponential average with hysteresis delayed every change and held bays that scored just under the cutoff as occupied indefinitely. On the synthetic recordings (one simulated minute per frame) empty bays shown occupied fell from 2.9-14.7% to 0.1-0.8% on the clear clips, 14.3% to 6.3% on cam3 (rain) and 40.2% to 9.0% on cam6 (night rain). What remains on cam3 and cam6 is the model reading rain-streaked empty asphalt as a car.
+  | Unseen days: accuracy / free shown taken / taken shown free | Previous camera model | Current camera model |
+  |---|---|---|
+  | UFPR05 (14 days) | 99.22% / 0.88% / 0.67% | 99.62% / 0.34% / 0.42% |
+  | UFPR04 (14 days) | 98.93% / 1.56% / 0.18% | 99.80% / 0.27% / 0.07% |
+  | PUCPR (19 days) | 99.73% / 0.21% / 0.33% | 99.85% / 0.12% / 0.18% |
+
+  These are same-camera, unseen-day results. The app uses a camera model only when at least half of a layout's bays match one of that camera's views, so other cameras are unaffected.
+* **Simulated dusk, fog and night rain.** The bundled synthetic clips rose from 88.0% to 99.7% (cam4, dusk and night), 86.6% to 99.8% (cam5, fog) and 74.7% to 99.7% (cam6, night rain). Training used other camera angles, times and random seeds, but the same renderer, so this does not measure real night or fog.
+* After changing models, run `python -m tools.export_web_replays` to refresh the library's stored predictions, and copy `models/camera_real/cnn.onnx` to `frontend/public/replays/cnn.onnx` for the phone capture page.
+* **Flicker filter.** A bay's shown state changes at once on a confident reading, and after 3 frames in a row on an unsure one. The old exponential average with hysteresis delayed every change and held bays that scored just under the cutoff as occupied indefinitely. On the synthetic recordings (one simulated minute per frame) empty bays shown occupied fell from 2.9-14.7% to 0.1-0.8% on the clear clips, 14.3% to 6.3% on cam3 (rain) and 40.2% to 9.0% on cam6 (night rain). These figures are from the earlier network.
 * **No smoothing across photos.** PKLot recordings and the photo replay show a different photo, taken minutes later, on every frame. The flicker smoother used to carry each bay over for one or two photos, which showed cars that had left as still parked (up to 13% of empty PUCPR bays) and hid new arrivals. Those sources now show each photo's own result; live video is still smoothed.
-* **Crop fix.** Bays turned about 45 degrees used to collapse to a sliver when cropped, so 35% of UFPR04 crops were flat squares; no other PKLot camera was affected. The generic UFPR04 numbers above use the corrected crops.
-* **Retuned generic ensemble.** `python -m tools.retune_ensemble` crops the UFPR04 validation photos again and picks the blend on validation cameras only, counting a taken bay shown as free twice as heavily as a free bay hidden. It moved from 45% CNN / 55% HOG-SVM at a 0.45 cutoff to 65% / 35% at 0.55. On the held-out cameras (UFPR05, CNR-EXT 9) accuracy rose from 88.1% to 91.1% and empty bays shown occupied fell from 21.7% to 14.5%, but taken bays shown as free rose from 2.1% to 3.3%. The synthetic clips got slightly worse overall (90.8% to 89.1%), mostly in fog and at night. The three cameras above use their own models and are unaffected; the "Generic ensemble" column above was measured with the old blend, as were the per-bay corrections.
+* **Crop fix.** Bays turned about 45 degrees used to collapse to a sliver when cropped, so 35% of UFPR04 crops were flat squares; no other PKLot camera was affected.
 * To keep multi-GB datasets out of a cloud-synced folder, set `ECOPARK_DATA=D:\ecopark-data` before running these scripts and the app.
 * To download the bundled sample videos from a GitHub Release without cloning large LFS objects, run `python tools/fetch_assets.py`.
 
@@ -163,7 +196,7 @@ The **AI Models** tab in the dashboard shows accuracy, precision, recall, F1, sp
 1. **Pixel-intensity thresholding (classic)**: grayscale → Gaussian blur → adaptive Gaussian threshold → median filter → dilate → foreground-pixel ratio compared against a threshold. You can tune the sensitivity live.
 2. **Bay calibration**: painted stripes → perspective-aware rows → one polygon per bay, with a confidence. See [Bay calibration and datasets](#bay-calibration-and-datasets).
 3. **HOG + SVM**: 1764-D HOG plus colour histograms plus the classic features, fed to a calibrated linear SVM.
-4. **CNN**: a compact mAlexNet-style network trained in PyTorch, exported to ONNX and run with `cv2.dnn`, so the Pi does not need PyTorch.
+4. **CNN**: a compact network (ParkNet for cameras, mAlexNet-style for the simulator) trained in PyTorch, exported to ONNX and run with `cv2.dnn`, so the Pi does not need PyTorch.
 5. **Ensemble**: a weighted average of the probabilities (`config/lot.json → ensemble_weights`), with N-frame debouncing.
 6. **Forecasting**: gradient-boosted regressors that use time-of-day harmonics, current occupancy and its trend to predict occupancy at +15, +30 and +60 minutes.
 
@@ -197,7 +230,7 @@ P / R is precision / recall at IoU 0.5 with 12 frames, the app's setting. Precis
 
 The 95% / 0.85 targets are met only on the synthetic clips. On busy or worn real lots, treat detection as a draft to correct in the editor. At UFPR only the front part of each bay is painted, so outlines that follow the paint cannot match the full-depth annotations. Step-by-step sheets with before/after are in [reports/bay_detection](reports/bay_detection).
 
-Occupancy, replaying every labelled clip: 98.4% accuracy (precision 98.6%, recall 98.4%, F1 98.5%), leaving out the 3.9% shown as uncertain. Most of that comes from PKLot cameras the models were fitted to. The synthetic clips score 93.1%, and the weakest are gate_day at 79% (34% uncertain) and the rainy night clip at 84%. On the aerial video most empty bays on red paving are read as occupied: label some of its crops and retrain before relying on it. A YOLO vehicle detector was not evaluated.
+Occupancy, replaying the 22 labelled clips in the repository: 99.3% accuracy (precision 99.6%, recall 99.1%, F1 99.3%), leaving out the 0.6% shown as uncertain. Most of that comes from PKLot cameras the shipped networks were trained on. The nine synthetic clips score 96.6% (recall 93.3%). On the first frame of the aerial video, read by eye, 33 of 41 bays are right; all eight errors are empty red bays shown as taken. A YOLO vehicle detector was not evaluated.
 
 ### Retraining
 
@@ -206,7 +239,7 @@ python -m tools.train_generated                     # verified samples only; wri
 python -m tools.train_generated --promote <folder>  # make it live; the old model is kept
 ```
 
-Whole recordings go to one split, so label several recordings. The report compares the candidate with the live model on recordings the candidate never saw and on the original held-out cameras.
+Whole recordings go to one split, so label several recordings. The report compares the candidate with the live model on recordings the candidate never saw and on the original benchmark cameras, as a regression check. For one fixed camera with labels from several days, `tools/auto_train.py` is the better choice.
 
 There is no trained bay *segmentation* model. PKLot has thousands of annotated photos but only three viewpoints, too few to generalise. To train one, export datasets from many different lots with the YOLO option and run any YOLO segmentation trainer on `yolo/data.yaml`.
 

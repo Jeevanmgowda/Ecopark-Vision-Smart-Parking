@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
+from ecopark.camera import BrowserSource
+
 from .preferences import Preferences
 from .parking import require
 
@@ -18,6 +20,9 @@ from .parking import require
 # Camera inference has its own lock, so it never holds up bookings on other workers.
 LOT = 728155931
 CAMERA = 728155932
+# Seconds per frame. Recordings play at the 8 frames per second the desktop engine uses.
+PACE = {"dataset": 0.5}
+VIDEO_PACE = 0.125
 
 
 def encode(value):
@@ -42,6 +47,7 @@ class Shared:
 
         self.cam, self.camera_lock = Postgres(site.db.url), camera_lock
         self.detector = self.version = None
+        self.due, self.period, self.shots = 0, None, {}
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS traffic (
                 id int PRIMARY KEY, stamp float8 DEFAULT 0, checkpoint bytea);
@@ -53,6 +59,8 @@ class Shared:
             CREATE UNLOGGED TABLE IF NOT EXISTS latest_frame (
                 id int PRIMARY KEY, version text, stamp float8, observation bytea,
                 jpeg bytea, raw bytea, cursor_data bytea);
+            CREATE UNLOGGED TABLE IF NOT EXISTS browser_picture (
+                id int PRIMARY KEY, stamp float8, jpeg bytea);
             CREATE TABLE IF NOT EXISTS camera_uploads (name text PRIMARY KEY, content bytea);
             CREATE TABLE IF NOT EXISTS camera_layouts (name text PRIMARY KEY, layout text);
         """)
@@ -68,7 +76,7 @@ class Shared:
 
     def restore(self):
         row = self.db.execute("""
-            SELECT t.stamp,t.checkpoint,p.value,c.lot,c.version,f.observation,f.stamp AS shot
+            SELECT t.stamp,t.checkpoint,p.value,c.lot,c.version,c.spec,f.observation,f.stamp AS shot
             FROM traffic t CROSS JOIN camera_control c
             LEFT JOIN preferences p ON p.id=1
             LEFT JOIN latest_frame f ON c.version=f.version AND f.id=1
@@ -86,6 +94,8 @@ class Shared:
             else None
         )
         self.connected = bool(row["version"])
+        # Only the sending browser can make a newer frame, so requests must not wait for one.
+        self.pushed = bool(row["spec"]) and json.loads(row["spec"])["kind"] == "browser"
         # An edit keeps the last frame visible but marks it superseded with stamp 0.
         self.superseded = row["shot"] == 0
         if row["checkpoint"]:
@@ -137,8 +147,26 @@ class Shared:
             (lot, version, json.dumps(spec) if spec else None, name),
         )
         self.db.execute("DELETE FROM latest_frame")
+        if not spec or spec["kind"] != "browser":
+            self.db.execute("DELETE FROM browser_picture")
         self.close()
         self.detector, self.version = engine, version
+
+    def push(self, jpeg):
+        self.db.execute(
+            """INSERT INTO browser_picture VALUES(1,?,?) ON CONFLICT(id)
+            DO UPDATE SET stamp=excluded.stamp,jpeg=excluded.jpeg""",
+            (time.time(), jpeg),
+        )
+        row = self.db.execute("SELECT spec FROM camera_control WHERE id=1").fetchone()
+        return bool(row["spec"]) and json.loads(row["spec"])["kind"] == "browser"
+
+    def newest(self, after):
+        # Callers hold camera_lock, which guards this connection.
+        row = self.cam.execute(
+            "SELECT stamp,jpeg FROM browser_picture WHERE id=1 AND stamp>?", (after,)
+        ).fetchone()
+        return row and (row["stamp"], bytes(row["jpeg"]))
 
     def edit(self, method=None, layout=None):
         require(self.connected, "Start a camera first.")
@@ -179,10 +207,11 @@ class Shared:
         # Stops 5 s after the last view; other instances skip frames this one holds the lock for.
         while self.site.running and time.time() - self.viewed < 5:
             try:
+                self.due = time.time() + 0.1  # unless capture learns when the next one is due
                 self.capture()
-                time.sleep(0.1)
+                time.sleep(max(0.005, self.due - time.time()))
             except Exception as exc:  # keep serving the last frame; retry shortly
-                print("Camera capture failed:", type(exc).__name__, flush=True)
+                self.site.report("camera", exc)
                 time.sleep(1)
 
     def capture(self, lot=None):
@@ -207,9 +236,15 @@ class Shared:
             if not row["version"] or (lot and lot != row["lot"]):
                 return
             spec = json.loads(row["spec"])
-            interval = 0.5 if spec["kind"] == "dataset" else 0.3
-            if time.time() - (row["stamp"] or 0) < interval:
+            interval = PACE.get(spec["kind"], VIDEO_PACE)
+            started, last = time.time(), row["stamp"] or 0
+            if started - last < interval:
+                self.due = last + interval
                 return
+            if spec["kind"] == "browser" and not self.cam.execute(
+                "SELECT 1 FROM browser_picture WHERE stamp>?", (started - BrowserSource.MAX_AGE,)
+            ).fetchone():
+                return  # nobody is sending; opening the source would fail
             if not self.detector:
                 self.detector = self.open_engine(spec, row["lot"], self.cam)
                 self.version = row["version"]
@@ -257,7 +292,12 @@ class Shared:
                     "needs_review",
                 )
             }
-            state["fps"] = round(1 / interval, 1)
+            # The rate achieved, not the target. A pause between viewers is not a slow frame.
+            if started - last < 2:
+                self.period = 0.8 * (self.period or interval) + 0.2 * (started - last)
+            else:
+                self.period = None
+            state["fps"] = round(1 / (self.period or interval), 1)
             view = dict(
                 slots=e.slots,
                 source=e.source,
@@ -271,38 +311,57 @@ class Shared:
                 smoother=vars(e.debouncer),
             )
             # An operator can switch sources mid-inference. Never publish an old revision.
-            self.cam.execute(
+            raw = e.snapshot_jpeg()
+            saved = self.cam.execute(
                 """INSERT INTO latest_frame SELECT 1,version,?,?,?,?,?
                 FROM camera_control WHERE id=1 AND version=?
                 ON CONFLICT(id) DO UPDATE SET version=excluded.version,stamp=excluded.stamp,
                 observation=excluded.observation,jpeg=excluded.jpeg,raw=excluded.raw,
                 cursor_data=excluded.cursor_data""",
                 (
-                    time.time(),
+                    started,
                     encode(view),
                     e.jpeg,
-                    e.snapshot_jpeg(),
+                    raw,
                     encode(cursor),
                     self.version,
                 ),
             )
+            shots = {
+                False: (self.version, started, e.jpeg),
+                True: (self.version, started, raw),
+            }
+            self.due = started + interval
+        if saved.rowcount:
+            self.shots = shots
 
-    def frame(self, raw):
+    def frame(self, raw, after=0.0):
+        """The newest picture and its stamp; no picture when the viewer already has it."""
         self.watch()
+        version, stamp, image = self.shots.get(raw, ("", 0.0, None))
         # Read on the request connection so a running inference never delays the image.
         with self.request_lock:
             row = self.db.execute(
-                """SELECT CASE WHEN ? THEN f.raw ELSE f.jpeg END AS image
+                """SELECT version, f.stamp, CASE
+                    WHEN f.stamp=? OR (version=? AND f.stamp=?) THEN NULL
+                    WHEN ? THEN f.raw ELSE f.jpeg END AS image
                 FROM camera_control c JOIN latest_frame f USING(version) WHERE c.id=1""",
-                (raw,),
+                (after or -1.0, version, stamp, raw),
             ).fetchone()
-        require(row and row["image"], "Camera loading", 404)
-        return row["image"]
+        require(row, "Camera loading", 404)
+        if after and row["stamp"] == after:
+            return after, None
+        # Pictures made or already fetched here are not read from the database again.
+        if row["image"]:
+            image = row["image"]
+            self.shots = {**self.shots, raw: (row["version"], row["stamp"], image)}
+        require(image, "Camera loading", 404)
+        return row["stamp"], image
 
     def detect(self):
         from ecopark.calibrate import calibrate
 
         image = cv2.imdecode(
-            np.frombuffer(self.frame(True), np.uint8), cv2.IMREAD_COLOR
+            np.frombuffer(self.frame(True)[1], np.uint8), cv2.IMREAD_COLOR
         )
         return calibrate(image)[0]

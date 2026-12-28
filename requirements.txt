@@ -2,14 +2,14 @@ filelock>=4.3.0
 setuptools>=84.1.0
 opencv-python>=4.10
 numpy>=1.26
-flask>=3.0
+flask>=3.1.3
 # Match the serialized demand and HOG models. Retrain both before changing this pin.
 scikit-learn==1.9.1
-scikit-image>=0.24
-joblib>=1.4
+scikit-image>=0.26.0
+joblib>=1.6.0
 tqdm>=4.66
-requests>=2.32
-pytest>=8.0
+requests>=2.34.2
+pytest>=9.2.0
 # Optional (Model B - tiny CNN). Install with:
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu
 #   pip install onnx

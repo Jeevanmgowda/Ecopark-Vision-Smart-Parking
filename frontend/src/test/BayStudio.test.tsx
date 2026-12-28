@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import BayStudio, { type BayClient } from '../parking/BayStudio'
-import { clockwise, convex, snap } from '../parking/geometry'
+import { clockwise, convex, snap } from '../parking/bayShape'
 
 const square = [[100, 100], [200, 100], [200, 300], [100, 300]]
 
@@ -43,6 +43,7 @@ describe('BayStudio', () => {
       matrixTransform(m: { a: number; d: number; e: number; f: number }) { return { x: this.x * m.a + m.e, y: this.y * m.d + m.f } }
     })
     ;(SVGElement.prototype as any).getScreenCTM = () => matrix
+    ;(SVGElement.prototype as any).setPointerCapture = () => {} // synthetic events have no active pointer
   })
   const open = (over = {}) => render(<BayStudio client={client} image="x.jpg" size={[1000, 500]} onClose={vi.fn()} saved={[
     { id: 'A01', type: 'standard', poly: square, confidence: 0.9, approved: true },

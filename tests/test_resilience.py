@@ -7,6 +7,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import cv2
+import numpy as np
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -280,3 +282,101 @@ def test_video_swap_while_camera_runs(pg):
         t.join()
         c.__exit__(None, None, None)
     assert codes and max(codes) < 500 and codes.count(200) > 5, sorted(set(codes))
+
+
+@pytest.mark.parametrize("key,allowed", [("account", 15), ("password", 15), ("backup", 15), ("scan", 120), ("reserve", 30), ("upload", 30)])
+def test_everyday_actions_allow_more_than_password_attempts(key, allowed):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from backend import local
+
+    visitor = SimpleNamespace(headers={}, client=SimpleNamespace(host="203.0.113.9"))
+    local.attempts.clear()
+    for _ in range(allowed):
+        local.limit(visitor, key)
+    with pytest.raises(HTTPException) as refused:
+        local.limit(visitor, key)
+    assert refused.value.status_code == 429
+    local.attempts.clear()
+
+
+def test_replay_pace_and_unchanged_frames(pg):
+    """The replay runs at about 8 fps, and a frame the viewer has is not sent or fetched again."""
+    a = replica(pg / "a")
+    c = admin_client(a, pg)
+    try:
+        assert c.post("/local/source", json=RECORDING).is_success
+        first = c.get("/local/frame")
+        assert first.content.startswith(b"\xff\xd8")
+
+        seen, repeats, stamp = set(), 0, first.headers["X-Frame"]
+        end = time.time() + 3
+        while time.time() < end:
+            r = c.get("/local/frame?after=" + stamp)
+            assert r.status_code in (200, 204)
+            if r.status_code == 200:
+                assert r.content.startswith(b"\xff\xd8") and r.headers["X-Frame"] != stamp
+                stamp = r.headers["X-Frame"]
+                seen.add(stamp)
+            else:
+                assert not r.content and r.headers["X-Frame"] == stamp
+                repeats += 1
+            time.sleep(0.02)
+        assert repeats and 10 < len(seen) <= 25  # 3.3 fps would give 10 at most
+
+        # Pictures this instance made are served from memory, for both views.
+        shared = a.site.shared
+        assert {k: v[2][:2] for k, v in shared.shots.items()} == {False: b"\xff\xd8", True: b"\xff\xd8"}
+        assert c.get("/local/frame?raw=true").content != c.get("/local/frame").content
+    finally:
+        c.__exit__(None, None, None)
+
+
+def picture(value):
+    ok, jpeg = cv2.imencode(".jpg", np.full((360, 640, 3), value, np.uint8))
+    assert ok
+    return {"picture": ("picture.jpg", jpeg.tobytes(), "image/jpeg")}
+
+
+def test_browser_webcam(pg):
+    """The browser sends pictures; no request waits on a camera only the browser can advance."""
+    a = replica(pg / "a")
+    c = admin_client(a, pg)
+    browser = {"action": "browser", "value": ""}
+    try:
+        with TestClient(a.app, headers=H) as guest:
+            assert guest.post("/local/webcam", files=picture(90)).status_code == 403
+        assert c.post("/local/webcam", files={"picture": ("a.jpg", b"\xff\xd8no", "image/jpeg")}).status_code == 400
+        assert c.post("/local/source", json=browser).status_code == 400  # nothing sent yet
+
+        assert c.post("/local/webcam", files=picture(90)).is_success
+        assert c.post("/local/source", json=browser).json() == {"lot": "live"}
+        began = time.time()
+        feed = c.get("/local/state?lot=live").json()["feed"]
+        assert time.time() - began < 5  # used to wait 10 s for spaces nobody had marked yet
+        assert feed["source"]["kind"] == "browser" and feed["frame_size"] == [640, 360]
+
+        first = c.get("/local/frame").headers["X-Frame"]
+        time.sleep(0.5)
+        assert c.get("/local/frame?after=" + first).status_code == 204  # no new picture, no new frame
+        assert c.post("/local/webcam", files=picture(200)).json() == {"used": True}
+        end = time.time() + 5
+        while (r := c.get("/local/frame?after=" + first)).status_code == 204 and time.time() < end:
+            time.sleep(0.05)
+        assert r.status_code == 200
+
+        # Neon empties unlogged tables when it restarts: the admin page must still open.
+        a.site.db.execute("DELETE FROM browser_picture")
+        a.site.db.execute("DELETE FROM latest_frame")
+        a.site.shared.close()
+        assert c.get("/local/state?lot=live").is_success
+
+        # Leaving the webcam removes its last picture.
+        assert c.post("/local/webcam", files=picture(90)).is_success
+        assert c.post("/local/source", json=RECORDING).is_success
+        assert not a.site.db.execute("SELECT 1 FROM browser_picture").fetchall()
+        assert c.post("/local/webcam", files=picture(90)).json() == {"used": False}
+    finally:
+        c.__exit__(None, None, None)

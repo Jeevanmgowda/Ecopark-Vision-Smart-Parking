@@ -1,12 +1,12 @@
-/* Shared by the desktop dashboard and the Supabase dashboard, so nothing here relies on their variables. */
+/* The bay studio, used by the parking dashboards and the operator console. */
 .bs { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .bs-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .bs-tools label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; width: auto; }
-.bs-tools input:not([type="checkbox"]), .bs-tools select { width: auto; max-width: 260px; }
-.bs-tools input[type="number"] { width: 90px; }
+.bs-tools .input, .bs-tools .select { width: auto; max-width: 260px; }
+.bs-tools .input[type="number"] { width: 90px; }
 .bs input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; margin: 0; }
 .bs-tools button, .bs-tools .bs-file { min-height: 36px; padding: 6px 12px; font-size: 14px; }
-.bs [aria-pressed="true"] { outline: 2px solid #2468d8; }
+.bs [aria-pressed="true"] { outline: 2px solid var(--selected); }
 .bs-space { flex: 1; }
 .bs-zoom { display: inline-flex; gap: 4px; }
 .bs-note { margin: 0; font-size: 14px; }
@@ -37,7 +37,7 @@
 .bs-cutouts { min-width: 0; display: flex; flex-direction: column; gap: 10px; max-height: 640px; }
 .bs-cutouts h3 { margin: 0; }
 .bs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; overflow: auto; align-content: start; padding: 3px; }
-.bs-card { display: flex; flex-direction: column; gap: 3px; border: 2px solid var(--c, #dbe5e5); border-radius: 10px; padding: 6px; font-size: 13px; min-width: 0; }
+.bs-card { display: flex; flex-direction: column; gap: 3px; border: 2px solid var(--c, var(--border)); border-radius: 10px; padding: 6px; font-size: 13px; min-width: 0; }
 .bs-card.chosen { box-shadow: 0 0 0 2px #2f80ff; }
 .bs-card small { font-size: 12px; }
 .bs-card img { width: 100%; height: 104px; object-fit: contain; background: #10181c; border-radius: 6px; }
@@ -48,7 +48,7 @@
 .bs-data[open] { display: flex; flex-direction: column; gap: 10px; }
 .bs-file { position: relative; cursor: pointer; }
 .bs-file input { position: absolute; inset: 0; opacity: 0; width: 100%; max-width: none; cursor: pointer; }
-.bs-file:focus-within { outline: 3px solid #ffaf33; }
+.bs-file:focus-within { outline: 2px solid var(--focus); }
 @media (max-width: 900px) {
   .bs-main.split { grid-template-columns: minmax(0, 1fr); }
 }

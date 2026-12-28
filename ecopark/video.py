@@ -91,7 +91,7 @@ def gather(spec, live_frame, n, step=lambda p, m: None, photo=""):
         files = [x[:-4] + ".jpg" for x in pklot_lots().get(spec.get("lot"), []) if photo and os.path.basename(x)[:10] == photo[:10]]
         picks = [files[i] for i in np.linspace(0, len(files) - 1, min(n, len(files))).astype(int)] if files else []
         return [f for f in map(cv2.imread, picks) if f is not None and f.shape == current.shape] or [current]
-    if kind not in ("webcam", "url", "picamera"):
+    if kind not in ("webcam", "url", "picamera", "browser"):
         return [current]
     out = [current]
     for k in range(1, n):  # a live camera: watch it for a few seconds

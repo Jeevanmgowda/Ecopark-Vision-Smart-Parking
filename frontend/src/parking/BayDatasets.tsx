@@ -98,11 +98,11 @@ export default function BayDatasets({ client, ready }: { client: BayClient; read
           <div className="bs-tools">
             <label>
               Seconds between frames
-              <input type="number" min={0.1} max={3600} step={0.5} value={every} onChange={(e) => setEvery(+e.target.value)} />
+              <input className="input" type="number" min={0.1} max={3600} step={0.5} value={every} onChange={(e) => setEvery(+e.target.value)} />
             </label>
             <label>
               Crop size
-              <select value={size} onChange={(e) => setSize(+e.target.value)}>
+              <select className="select" value={size} onChange={(e) => setSize(+e.target.value)}>
                 {[64, 128, 224, 256].map((s) => (
                   <option key={s} value={s}>
                     {s} × {s}
@@ -141,7 +141,7 @@ export default function BayDatasets({ client, ready }: { client: BayClient; read
             <div className="bs-tools">
               <label>
                 Dataset
-                <select
+                <select className="select"
                   value={current}
                   onChange={(e) => {
                     page(0);
@@ -161,7 +161,7 @@ export default function BayDatasets({ client, ready }: { client: BayClient; read
                 <>
                   <label>
                     Also include
-                    <select value={formats} onChange={(e) => setFormats(e.target.value)}>
+                    <select className="select" value={formats} onChange={(e) => setFormats(e.target.value)}>
                       <option value="">CSV and JSON only</option>
                       <option value="coco">COCO polygons</option>
                       <option value="yolo">YOLO segmentation</option>
@@ -169,7 +169,7 @@ export default function BayDatasets({ client, ready }: { client: BayClient; read
                     </select>
                   </label>
                   <button
-                    className="btn btn-ghost soft"
+                    className="btn btn-ghost"
                     onClick={() => act(async () => download(await client.file(`/datasets/${current}/export?formats=${formats}`), current + ".zip"))}
                   >
                     Export dataset
@@ -184,7 +184,7 @@ export default function BayDatasets({ client, ready }: { client: BayClient; read
                 {LABELS.map((l) => (
                   <button
                     key={l}
-                    className="btn btn-ghost soft"
+                    className="btn btn-ghost"
                     aria-pressed={l === label}
                     onClick={() => {
                       page(0);
@@ -225,13 +225,13 @@ export default function BayDatasets({ client, ready }: { client: BayClient; read
                 ))}
               </div>
               <div className="bs-tools">
-                <button className="btn btn-ghost soft" onClick={() => pick(new Set(data.samples.map((s) => s.sample_id)))}>
+                <button className="btn btn-ghost" onClick={() => pick(new Set(data.samples.map((s) => s.sample_id)))}>
                   Select page
                 </button>
                 {(["available", "occupied"] as const).map((g) => (
                   <button
                     key={g}
-                    className="btn btn-ghost soft"
+                    className="btn btn-ghost"
                     onClick={() => pick(new Set(data.samples.filter((s) => s.prediction === g).map((s) => s.sample_id)))}
                   >
                     Select predicted {g}
@@ -244,10 +244,10 @@ export default function BayDatasets({ client, ready }: { client: BayClient; read
                     {l}
                   </button>
                 ))}
-                <button className="btn btn-ghost soft" disabled={!offset} onClick={() => page(Math.max(0, offset - PAGE))}>
+                <button className="btn btn-ghost" disabled={!offset} onClick={() => page(Math.max(0, offset - PAGE))}>
                   Previous
                 </button>
-                <button className="btn btn-ghost soft" disabled={offset + PAGE >= data.total} onClick={() => page(offset + PAGE)}>
+                <button className="btn btn-ghost" disabled={offset + PAGE >= data.total} onClick={() => page(offset + PAGE)}>
                   Next
                 </button>
               </div>

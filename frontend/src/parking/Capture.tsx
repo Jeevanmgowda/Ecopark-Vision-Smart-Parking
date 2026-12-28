@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as ort from "onnxruntime-web/wasm";
 import wasm from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
+import { Button } from "../ui/Button";
 import { publish } from "./Library";
 type Point = { x: number; y: number };
 type Box = Point & { w: number; h: number };
@@ -169,10 +170,11 @@ export default function Capture() {
         positions and occupancy are sent to Neon when you share.
       </p>
       <div className="row wrap">
-        <button disabled={busy} onClick={webcam}>
+        <Button disabled={busy} onClick={webcam}>
           Open camera
-        </button>
+        </Button>
         <input
+          className="input grow"
           aria-label="Select photo or recording"
           disabled={busy}
           type="file"
@@ -187,9 +189,9 @@ export default function Capture() {
           }}
         />
         {file && (
-          <button className="soft" onClick={stop}>
+          <Button variant="ghost" onClick={stop}>
             Close source
-          </button>
+          </Button>
         )}
       </div>
       {file && (
@@ -250,10 +252,10 @@ export default function Capture() {
                     height={1000 * b.h}
                     stroke={
                       labels[i] == null
-                        ? "yellow"
+                        ? "#ffd84d"
                         : labels[i]
-                          ? "salmon"
-                          : "aquamarine"
+                          ? "#ff5a4f"
+                          : "#2dff9a"
                     }
                     fill="#14253255"
                     strokeWidth="4"
@@ -272,8 +274,8 @@ export default function Capture() {
             </svg>
           </div>
           <div className="row wrap">
-            <button
-              className="soft"
+            <Button
+              variant="ghost"
               disabled={!canEdit}
               onClick={() => {
                 if (first) point(undefined);
@@ -282,10 +284,10 @@ export default function Capture() {
               }}
             >
               Undo
-            </button>
+            </Button>
             {!photo && file !== "camera" && (
-              <button
-                className="soft"
+              <Button
+                variant="ghost"
                 onClick={() => {
                   const v = vid.current;
                   if (v?.paused) void v.play();
@@ -293,9 +295,9 @@ export default function Capture() {
                 }}
               >
                 Play / pause
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               disabled={!boxes.length || !canEdit}
               onClick={async () => {
                 lock(true);
@@ -320,8 +322,8 @@ export default function Capture() {
               }}
             >
               Analyze frame
-            </button>
-            <button
+            </Button>
+            <Button
               disabled={busy || !boxes.length}
               onClick={() => {
                 share(!sharing);
@@ -333,16 +335,20 @@ export default function Capture() {
               }}
             >
               {sharing ? "Stop sharing" : "Share occupancy"}
-            </button>
+            </Button>
           </div>
           <small>
             Keep this camera tab open while sharing. A stale feed pauses
-            reservations. Green means free and coral means occupied. Check the
+            reservations. Green means available and red means occupied. Check the
             model on your lot before relying on it.
           </small>
         </>
       )}
-      {msg && <p role="status">{msg}</p>}
+      {msg && (
+        <p className="notice info" role="status">
+          {msg}
+        </p>
+      )}
     </div>
   );
 }

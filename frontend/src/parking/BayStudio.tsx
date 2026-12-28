@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { clockwise, convex, snap, type Point, type Shape } from "./geometry";
+import { clockwise, convex, snap, type Point, type Shape } from "./bayShape";
 import BayDatasets from "./BayDatasets";
 import "./studio.css";
 
@@ -394,22 +394,22 @@ export default function BayStudio({
         <button className="btn" disabled={!!job} onClick={detect}>
           {shapes.length ? "Recalibrate" : "Auto-detect parking bays"}
         </button>
-        <button className="btn btn-ghost soft" aria-pressed={!!points} onClick={() => mark(points ? null : [])}>
+        <button className="btn btn-ghost" aria-pressed={!!points} onClick={() => mark(points ? null : [])}>
           {points ? "Stop adding" : "Add missing bay"}
         </button>
-        <button className="btn btn-ghost soft" disabled={!bay} onClick={() => bay && remove(bay.id)}>
+        <button className="btn btn-ghost" disabled={!bay} onClick={() => bay && remove(bay.id)}>
           Delete bay
         </button>
-        <button className="btn btn-ghost soft" disabled={!past.length && !points} onClick={undo}>
+        <button className="btn btn-ghost" disabled={!past.length && !points} onClick={undo}>
           Undo
         </button>
-        <button className="btn btn-ghost soft" disabled={!future.length} onClick={redo}>
+        <button className="btn btn-ghost" disabled={!future.length} onClick={redo}>
           Redo
         </button>
-        <button className="btn btn-ghost soft" onClick={() => shapes.length && change([])}>
+        <button className="btn btn-ghost" onClick={() => shapes.length && change([])}>
           Clear
         </button>
-        <button className="btn btn-ghost soft" disabled={!dirty} onClick={() => change(saved)} title="Return to the last saved layout">
+        <button className="btn btn-ghost" disabled={!dirty} onClick={() => change(saved)} title="Return to the last saved layout">
           Reset calibration
         </button>
         {extra}
@@ -417,7 +417,7 @@ export default function BayStudio({
         <button className="btn" disabled={!shapes.length || !!job} onClick={save}>
           Save layout
         </button>
-        <button className="btn btn-ghost soft" onClick={onClose}>
+        <button className="btn btn-ghost" onClick={onClose}>
           {dirty ? "Close without saving" : "Start detection"}
         </button>
       </div>
@@ -429,13 +429,13 @@ export default function BayStudio({
         {box("snap", "Snap to markings")}
         <span className="bs-space" />
         <span role="group" aria-label="Zoom" className="bs-zoom">
-          <button className="btn btn-ghost soft" aria-label="Zoom out" onClick={() => scale(1 / 1.4)}>
+          <button className="btn btn-ghost" aria-label="Zoom out" onClick={() => scale(1 / 1.4)}>
             −
           </button>
-          <button className="btn btn-ghost soft" onClick={() => setView({ x: 0, y: 0, w: W, h: H })}>
+          <button className="btn btn-ghost" onClick={() => setView({ x: 0, y: 0, w: W, h: H })}>
             {percent(zoom)}
           </button>
-          <button className="btn btn-ghost soft" aria-label="Zoom in" onClick={() => scale(1.4)}>
+          <button className="btn btn-ghost" aria-label="Zoom in" onClick={() => scale(1.4)}>
             +
           </button>
         </span>
@@ -494,11 +494,11 @@ export default function BayStudio({
             <div className="bs-tools bs-detail">
               <label>
                 Bay ID
-                <input value={name} maxLength={24} onChange={(e) => rename(e.target.value)} onBlur={applyName} onKeyDown={(e) => e.key === "Enter" && applyName()} />
+                <input className="input" value={name} maxLength={24} onChange={(e) => rename(e.target.value)} onBlur={applyName} onKeyDown={(e) => e.key === "Enter" && applyName()} />
               </label>
               <label>
                 Type
-                <select value={bay.type} onChange={(e) => edit(bay.id, { type: e.target.value })}>
+                <select className="select" value={bay.type} onChange={(e) => edit(bay.id, { type: e.target.value })}>
                   {Object.entries(TYPES).map(([k, t]) => (
                     <option key={k} value={k}>
                       {t}
@@ -515,7 +515,7 @@ export default function BayStudio({
                   <button className="btn" onClick={() => edit(bay.id, { approved: true })}>
                     Approve
                   </button>
-                  <button className="btn btn-ghost soft" onClick={() => remove(bay.id)}>
+                  <button className="btn btn-ghost" onClick={() => remove(bay.id)}>
                     Reject
                   </button>
                 </>
@@ -527,13 +527,13 @@ export default function BayStudio({
           <section className="bs-cutouts" aria-label="Parking Bay Cutouts">
             <h3>Parking Bay Cutouts</h3>
             <div className="bs-tools">
-              <select aria-label="Show bays" value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
+              <select className="select" aria-label="Show bays" value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
                 {FILTERS.map((f) => (
                   <option key={f}>{f}</option>
                 ))}
               </select>
               {!!waiting && (
-                <button className="btn btn-ghost soft" onClick={() => change(shapes.map((s) => ({ ...s, approved: true })))}>
+                <button className="btn btn-ghost" onClick={() => change(shapes.map((s) => ({ ...s, approved: true })))}>
                   Approve all ({waiting})
                 </button>
               )}
@@ -552,11 +552,11 @@ export default function BayStudio({
                   <small>{s.confidence == null ? "Drawn by hand" : "Calibration " + percent(s.confidence)}</small>
                   <small>{s.approved === false ? "Needs review" : "Approved"}</small>
                   <div>
-                    <button className="btn btn-ghost soft" onClick={() => (pick(s.id), svg.current?.focus())}>
+                    <button className="btn btn-ghost" onClick={() => (pick(s.id), svg.current?.focus())}>
                       Edit
                     </button>
                     <button
-                      className="btn btn-ghost soft"
+                      className="btn btn-ghost"
                       disabled={!crops[s.id]}
                       onClick={() =>
                         // The saved bay downloads at source quality; an unsaved edit downloads its preview.

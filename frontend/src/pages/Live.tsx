@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import BayEditor from '../components/BayEditor'
-import { Bays, Feed, Led, Msg, Waiting } from '../components/Widgets'
+import { Bays, Feed, Led, Msg, Slider, Waiting } from '../components/Widgets'
 import { api, upload } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { MODEL_NAMES } from '../lib/format'
@@ -20,7 +20,6 @@ export default function Live() {
   const [cam, setCam] = useState(0)
   const [prog, setProg] = useState<number | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const [sens, setSens] = useState<number | null>(null)
   const [editor, setEditor] = useState(false)
   const cameraQuery = cameraId ? `?camera_id=${encodeURIComponent(cameraId)}` : ''
 
@@ -50,76 +49,74 @@ export default function Live() {
   }
 
   return (
-    <section className="page">
-      <div className="grid g-live">
-        <div className="card">
-          <div className="card-head">
+    <div className="stack">
+      <div className="split">
+        <div className="card stack">
+          <div className="section-head">
             <h2>{member?.site.camera ?? 'Camera'}</h2>
-            <div className="chips"><span className="chip">Bays: {st.layout_mode}</span><span className="chip">{st.fps} fps</span><span className="chip">{MODEL_NAMES[st.method]}</span></div>
+            <div className="row wrap"><span className="badge">Bays: {st.layout_mode}</span><span className="badge">{st.fps} fps</span><span className="badge">{MODEL_NAMES[st.method]}</span></div>
           </div>
           <Feed big />
-          <div className="legend-row"><span><i className="sw free" />Free</span><span><i className="sw occ" />Occupied</span><span><i className="sw rec" />Next assigned</span></div>
+          <div className="legend-row"><span><i className="key free" />Free</span><span><i className="key occupied" />Occupied</span><span><i className="key held" />Next assigned</span></div>
         </div>
-        <div className="col">
-          <div className="card"><div className="card-head"><h2>Entry sign</h2></div><Led sign={st.sign} /></div>
-          <div className="card">
-            <div className="card-head"><h2>Video source</h2></div>
-            <div className="seg-group" role="tablist">
+        <div className="stack">
+          <div className="card stack"><div className="section-head"><h2>Entry sign</h2></div><Led sign={st.sign} /></div>
+          <div className="card stack">
+            <div className="section-head"><h2>Video source</h2></div>
+            <div className="seg-group fill" role="tablist" aria-label="Video source">
               {(['sim', 'video', 'dataset', 'webcam'] as Kind[]).map(k => (
                 <button key={k} role="tab" aria-selected={active === k} className={'seg' + (active === k ? ' active' : '')} disabled={!owner}
                   onClick={() => { setTab(k); if (k === 'sim') setSource({ kind: 'sim' }) }}>
                   {{ sim: 'Demo', video: 'Recording', dataset: 'Dataset', webcam: 'Camera' }[k]}
                 </button>))}
             </div>
-            {owner && active === 'video' && <div className="src-opts">
-              <select value={video} onChange={e => setVideo(e.target.value)} aria-label="Recording">
+            {owner && active === 'video' && <div className="stack">
+              <select className="select" value={video} onChange={e => setVideo(e.target.value)} aria-label="Recording">
                 {sources.videos.length ? sources.videos.map(v => <option key={v}>{v}</option>) : <option value="">No recordings</option>}
               </select>
-              <div className="row">
+              <div className="row wrap">
                 <button className="btn" disabled={!video} onClick={() => setSource({ kind: 'video', file: video })}>Play</button>
-                <label className="btn btn-ghost">Upload…<input type="file" accept="video/*" hidden onChange={e => onFile(e.target.files?.[0])} /></label>
+                <label className="btn btn-ghost">Upload…<input type="file" accept="video/*" className="sr-only" onChange={e => onFile(e.target.files?.[0])} /></label>
               </div>
-              <input type="text" placeholder="rtsp://… or http://…" aria-label="Stream URL" value={url} onChange={e => setUrl(e.target.value)} />
+              <input type="text" className="input" inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="rtsp://… or http://…" aria-label="Stream URL" value={url} onChange={e => setUrl(e.target.value)} />
               <button className="btn btn-ghost" disabled={!url.trim()} onClick={() => setSource({ kind: 'url', url: url.trim() })}>Connect stream</button>
-              {prog != null && <div className="progress"><div style={{ width: `${prog * 100}%` }} /></div>}
+              {prog != null && <div className="progress" role="progressbar" aria-label="Upload" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(prog * 100)}><div style={{ width: `${prog * 100}%` }} /></div>}
             </div>}
-            {owner && active === 'dataset' && <div className="src-opts">
-              <select value={lot} onChange={e => setLot(e.target.value)} aria-label="Dataset lot">
-                {Object.keys(sources.pklot).length ? Object.entries(sources.pklot).map(([k, n]) => <option key={k} value={k}>PKLot {k} · {n} images</option>)
+            {owner && active === 'dataset' && <div className="stack">
+              <select className="select" value={lot} onChange={e => setLot(e.target.value)} aria-label="Dataset lot">
+                {Object.keys(sources.pklot).length ? Object.entries(sources.pklot).map(([k, n]) => <option key={k} value={k}>PKLot {k}, {n} images</option>)
                   : <option value="">No dataset downloaded</option>}
               </select>
               <button className="btn" disabled={!lot} onClick={() => setSource({ kind: 'dataset', lot })}>Start replay</button>
             </div>}
-            {owner && active === 'webcam' && <div className="src-opts">
-              <input type="number" min={0} max={9} value={cam} onChange={e => setCam(+e.target.value)} aria-label="Camera index" />
+            {owner && active === 'webcam' && <div className="stack">
+              <input type="number" className="input" min={0} max={9} value={cam} onChange={e => setCam(+e.target.value)} aria-label="Camera index" />
               <button className="btn" onClick={() => setSource({ kind: 'webcam', index: cam })}>Connect</button>
             </div>}
             <Msg m={msg} />
           </div>
-          <div className="card">
-            <div className="card-head"><h2>Detection</h2></div>
+          <div className="card stack">
+            <div className="section-head"><h2>Detection</h2></div>
             <label className="field">Model
-              <select value={st.method} disabled={!owner} onChange={e => control({ method: e.target.value })}>
+              <select className="select" value={st.method} disabled={!owner} onChange={e => control({ method: e.target.value })}>
                 {['ensemble', 'cnn', 'hog_svm', 'threshold'].map(m => <option key={m} value={m} disabled={!st.methods_available.includes(m)}>{MODEL_NAMES[m]}</option>)}
               </select>
             </label>
-            <label className="field"><span>Threshold sensitivity <output>{(sens ?? st.sensitivity).toFixed(2)}</output></span>
-              <input type="range" min={0.4} max={2.5} step={0.05} disabled={!owner} value={sens ?? st.sensitivity}
-                onChange={e => setSens(+e.target.value)}
-                onPointerUp={() => { if (sens != null) { control({ sensitivity: sens }); setTimeout(() => setSens(null), 1200) } }} />
-            </label>
-            {owner && <div className="row">
+            <Slider label="Threshold sensitivity" min={0.4} max={2.5} step={0.05} disabled={!owner} value={st.sensitivity}
+              show={v => v.toFixed(2)} commit={v => control({ sensitivity: v })} />
+            {!owner && <p className="muted">Only an owner can change the source or detection.</p>}
+            {owner && <div className="row wrap">
               <button className="btn btn-ghost" onClick={() => control({ recalibrate: true })}>Auto-calibrate bays</button>
               <button className="btn btn-ghost" onClick={() => setEditor(true)}>Edit bays</button>
             </div>}
           </div>
         </div>
       </div>
-      <div className="card">
-        <div className="card-head"><h2>Bay status</h2><span className="muted">{st.total} bays</span></div>
+      <div className="card stack">
+        <div className="section-head"><h2>Bay status</h2><span className="muted">{st.total} bays</span></div>
         <Bays st={st} />
       </div>
       {editor && <BayEditor onClose={() => setEditor(false)} />}
-    </section>
+    </div>
   )
 }
