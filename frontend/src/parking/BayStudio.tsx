@@ -460,7 +460,7 @@ export default function BayStudio({
             onPointerUp={up}
             onPointerCancel={up}
           >
-            <image href={image} width={W} height={H} preserveAspectRatio="none" />
+            <image href={image || undefined} width={W} height={H} preserveAspectRatio="none" />
             {shapes.map((s) => (
               <g key={s.id} className={"bs-bay " + look(s)}>
                 <polygon points={s.poly.join(" ")} onPointerDown={(e) => down(e, "bay", s.id)} />
