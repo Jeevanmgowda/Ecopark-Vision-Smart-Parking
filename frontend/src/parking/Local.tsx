@@ -17,6 +17,8 @@ import {
   Download,
   Leaf,
   MapPinned,
+  Maximize,
+  Minimize,
   Monitor,
   Navigation,
   Play,
@@ -1031,6 +1033,19 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
   }
   // Request the next frame only after this one arrives: a timer would abort
   // slow loads over the internet and the picture would stop updating.
+  const video = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    // Esc and F11 leave full screen without our button.
+    const changed = () => setFull(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+  const toggleFull = () =>
+    (document.fullscreenElement
+      ? document.exitFullscreen()
+      : video.current!.requestFullscreen()
+    ).catch(() => msg("Full screen is not available in this browser."));
   const asked = useRef(0);
   const timer = useRef(0);
   function next(delay: number) {
@@ -1206,12 +1221,24 @@ function CameraPage({ s, act }: { s: Snapshot; act: Action }) {
             />
           ) : (
             <>
-              <img
-                src={"/local/frame?t=" + rev}
-                alt="Parking camera with occupancy predictions"
-                onLoad={() => next(350)}
-                onError={() => next(1500)}
-              />
+              <div className="cameraView" ref={video}>
+                <img
+                  src={"/local/frame?t=" + rev}
+                  alt="Parking camera with occupancy predictions"
+                  onLoad={() => next(350)}
+                  onError={() => next(1500)}
+                  onDoubleClick={toggleFull}
+                />
+                {document.fullscreenEnabled && (
+                  <button
+                    aria-label={full ? "Exit full screen" : "Full screen"}
+                    title={full ? "Exit full screen" : "Full screen"}
+                    onClick={toggleFull}
+                  >
+                    {full ? <Minimize /> : <Maximize />}
+                  </button>
+                )}
+              </div>
               <div className="row wrap">
                 <button
                   onClick={() => {
