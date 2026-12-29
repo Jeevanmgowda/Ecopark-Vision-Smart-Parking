@@ -6,7 +6,7 @@ From the repository root use **Start-EcoPark.cmd**. On a fresh checkout use **St
 
 - [Dashboard selector](http://127.0.0.1:8077/) opens the four separate workspaces.
 - [Attendant desk](http://127.0.0.1:8077/staff) is restricted to staff and administrators. Register a driver account and promote it under Admin → Settings. Use the Check-in, Exceptions and Activity tabs for shift work.
-- [Driver](http://127.0.0.1:8077/driver) supports guest passes and driver registration.
+- [Driver](http://127.0.0.1:8077/driver) supports guest passes. Drivers sign in or register at [/driver/login](http://127.0.0.1:8077/driver/login).
 - [Admin](http://127.0.0.1:8077/admin) uses username **admin** with the generated password in **data/local-admin.txt** on this laptop. Keep this ignored file private. In Settings, promote a registered driver to staff for attendant check-in.
 - [Entrance](http://127.0.0.1:8077/display) shows the next eligible space, a rotating QR code and manual fallback. Staff can also scan the driver's pass in Reservations.
 - All tabs in one browser profile share an account. Use an InPrivate window or phone for a separate guest. Select the same lot in all views. The two-minute demo clock keeps running when traffic pauses.

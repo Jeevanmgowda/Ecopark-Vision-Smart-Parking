@@ -26,7 +26,16 @@ export const driverTabs = [
   ["account", "Account", UserRound],
 ] as const;
 
-export function DriverTabs({ page, s }: { page: string; s: Snapshot }) {
+/** On phones the tab bar is the only way to the account, so it says "Sign in" until someone has. */
+export function DriverTabs({
+  page,
+  s,
+  signIn,
+}: {
+  page: string;
+  s: Snapshot;
+  signIn?: boolean;
+}) {
   return driverTabs.map(([hash, name, Icon]) => (
     <a
       key={hash}
@@ -34,7 +43,7 @@ export function DriverTabs({ page, s }: { page: string; s: Snapshot }) {
       aria-current={page === hash ? "page" : undefined}
     >
       <Icon aria-hidden="true" />
-      {name}
+      {hash === "account" && signIn && !s.profile ? "Sign in" : name}
       {hash === "" && s.booking && <i className="dot" title="Active pass" />}
     </a>
   ));
@@ -294,7 +303,7 @@ export default function Driver({
         <Parking s={s} act={act} code={code} />
       )}
       <nav className="tabbar" aria-label="Driver">
-        <DriverTabs page={page} s={s} />
+        <DriverTabs page={page} s={s} signIn />
       </nav>
     </main>
   );

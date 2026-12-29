@@ -10,6 +10,7 @@ import Account, { accountTitle } from "./Account";
 import { admin, api, ApiError, display, hosted, link, lot, route } from "./api";
 import "./parking.css";
 import Driver, { DriverTabs } from "./screens/Driver";
+import DriverLogin from "./screens/DriverLogin";
 import Home from "./screens/Home";
 import { TopBar } from "./Shell";
 import type { Action, Attempt, Result, Snapshot } from "./types";
@@ -106,6 +107,7 @@ function Dashboards() {
           "/staff": "Attendant desk",
           "/admin": "Administration",
           "/driver": "Find parking",
+          "/driver/login": "Driver sign in",
         }[route] ?? "");
     document.title = (page && page + " | ") + "EcoPark Vision";
     let stop = false,
@@ -205,6 +207,14 @@ function Dashboards() {
           <Admin s={s} act={act} attempt={attempt} openAccount={openAccount} />
         </Suspense>
         {dialog}
+      </>
+    );
+
+  if (route === "/driver/login")
+    return (
+      <>
+        <TopBar s={s} />
+        <DriverLogin s={s} attempt={attempt} />
       </>
     );
 

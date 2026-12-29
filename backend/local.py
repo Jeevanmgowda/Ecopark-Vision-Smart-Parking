@@ -1465,7 +1465,7 @@ if (DIST / "assets").exists():
 
 @app.get("/{route:path}")
 def index(route: str):
-    require(route in ("", "driver", "display", "admin", "staff"), "Unknown page", 404)
+    require(route in ("", "driver", "driver/login", "display", "admin", "staff"), "Unknown page", 404)
     return Response(page((DIST / "index.html").stat().st_mtime_ns), media_type="text/html")
 
 

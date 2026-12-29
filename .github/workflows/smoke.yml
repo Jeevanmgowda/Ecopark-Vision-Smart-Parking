@@ -39,7 +39,7 @@ jobs:
         run: curl -fsS --retry 8 --retry-delay 5 --retry-all-errors "$SITE/local/ready"
       - name: Pages load with their security headers
         run: |
-          for page in / /driver /admin /staff /display; do
+          for page in / /driver /driver/login /admin /staff /display; do
             curl -fsS -D headers.txt -o /dev/null "$SITE$page"
             grep -qi '^content-security-policy:' headers.txt
             grep -qi '^strict-transport-security:' headers.txt

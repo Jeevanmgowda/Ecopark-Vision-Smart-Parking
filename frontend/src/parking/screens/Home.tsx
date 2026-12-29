@@ -55,6 +55,14 @@ export default function Home({ s }: { s: Snapshot }) {
           </span>
           <ArrowRight aria-hidden="true" />
         </a>
+        {!s.profile && (
+          <p className="driver-signin">
+            Have a driver account?{" "}
+            <a className="link" href={link("/driver/login")}>
+              Sign in
+            </a>
+          </p>
+        )}
         <nav className="roles" aria-label="Other dashboards">
           {desks.map(({ path, title, icon: Icon, copy }) => (
             <a key={path} className="role" href={link(path)}>

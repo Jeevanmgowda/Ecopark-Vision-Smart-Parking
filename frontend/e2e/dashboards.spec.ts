@@ -66,6 +66,36 @@ test('a driver picks a bay on the map, reserves it, and cancels', async ({ brows
   await expect(page.locator('.history')).toContainText('Cancelled')
 })
 
+test('a driver registers and signs in on the driver sign-in page', async ({ browser }) => {
+  const page = await (await browser.newContext(phone)).newPage()
+  await page.goto('/')
+  await page.locator('main a[href^="/driver/login"]').click()
+  await expect(page.getByRole('heading', { name: 'Driver sign in' })).toBeVisible()
+  await page.getByRole('button', { name: 'Create a driver account' }).click()
+  await page.getByLabel('Name').fill('Asha')
+  await page.getByLabel('Email').fill('asha@example.com')
+  await page.getByLabel(/^Password/).fill('example-pass')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page).toHaveURL(/\/driver\?lot=demo$/)
+  const tabs = page.getByRole('navigation', { name: 'Driver', exact: true })
+  await tabs.getByRole('link', { name: 'Account' }).click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(tabs.getByRole('link', { name: 'Sign in' })).toBeVisible()
+
+  await page.goto('/driver/login?lot=demo')
+  await page.getByLabel('Email or admin username').fill('asha@example.com')
+  const password = page.getByLabel('Password', { exact: true })
+  await password.fill('wrong-password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await password.fill('example-pass')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).toHaveURL(/\/driver\?lot=demo$/)
+  await expect(tabs.getByRole('link', { name: 'Account' })).toBeVisible()
+  await page.goto('/driver/login') // already signed in
+  await expect(page).toHaveURL(/\/driver\?lot=demo$/)
+})
+
 test('a failed reservation never looks like a success', async ({ page }) => {
   await page.goto('/driver?lot=demo')
   const button = page.getByRole('button', { name: /^Reserve [A-D]-/ })
@@ -173,7 +203,7 @@ test('no page scrolls sideways', async ({ page }) => {
   await expect(page.locator('.metrics').first()).toBeVisible()
   for (const [width, height] of [[320, 568], [768, 1024], [844, 390], [1440, 900]]) {
     await page.setViewportSize({ width, height })
-    for (const path of ['/', '/driver', '/staff', '/display', '/admin#Overview', '/admin#Reservations', '/admin#Settings', '/?library=1']) {
+    for (const path of ['/', '/driver', '/driver/login', '/staff', '/display', '/admin#Overview', '/admin#Reservations', '/admin#Settings', '/?library=1']) {
       await page.goto(path)
       await page.locator('main').waitFor()
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} at ${width}`).toBeLessThanOrEqual(0)
@@ -291,7 +321,7 @@ for (const colorScheme of ['light', 'dark'] as const)
       const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
       problems.push(...violations.map(v => `${where}: ${v.id} at ${v.nodes.slice(0, 3).map(n => n.target).join(' | ')}`))
     }
-    for (const path of ['/', '/driver?lot=demo', '/driver?lot=demo#account', '/display?lot=demo', '/staff']) {
+    for (const path of ['/', '/driver?lot=demo', '/driver?lot=demo#account', '/driver/login', '/display?lot=demo', '/staff']) {
       await page.goto(path)
       await expect(page.locator('h1').first()).toBeAttached()
       await check(path)

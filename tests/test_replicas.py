@@ -52,7 +52,7 @@ def test_replicas(pg):
         drivers = [TestClient(x.app, headers=headers) for x in [a, b] * 5]
         for user in drivers:
             stack.callback(user.close)
-        for path in ("/admin", "/display", "/staff", "/driver"):
+        for path in ("/admin", "/display", "/staff", "/driver", "/driver/login"):
             assert ca.get(path).is_success
         bay = ca.get("/local/state").json()["free"][0]
         barrier = Barrier(len(drivers))
