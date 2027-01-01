@@ -201,13 +201,20 @@ test('the theme is applied before the first paint and kept', async ({ page }) =>
 test('no page scrolls sideways', async ({ page }) => {
   await signIn(page, '/admin?lot=demo')
   await expect(page.locator('.metrics').first()).toBeVisible()
-  for (const [width, height] of [[320, 568], [768, 1024], [844, 390], [1440, 900]]) {
+  const sizes = [[320, 568], [768, 1024], [844, 390], [1440, 900]]
+  const fits = async (path: string, width: number) => {
+    await page.goto(path)
+    await page.locator('main').waitFor()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} at ${width}`).toBeLessThanOrEqual(0)
+  }
+  for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height })
-    for (const path of ['/', '/driver', '/driver/login', '/staff', '/display', '/admin#Overview', '/admin#Reservations', '/admin#Settings', '/?library=1']) {
-      await page.goto(path)
-      await page.locator('main').waitFor()
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} at ${width}`).toBeLessThanOrEqual(0)
-    }
+    for (const path of ['/', '/driver', '/staff', '/display', '/admin#Overview', '/admin#Reservations', '/admin#Settings', '/?library=1']) await fits(path, width)
+  }
+  await page.context().clearCookies() // signed in, this page only redirects
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height })
+    await fits('/driver/login', width)
   }
 })
 
@@ -283,9 +290,11 @@ test('settings can be put back, and an account can ask for a code at sign-in', a
   const before = await name.inputValue()
   await name.fill('Undo test')
   await page.getByRole('button', { name: 'Save changes' }).click()
+  await page.route('**/local/state*', r => r.abort()) // the form must not wait for the next refresh
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(page.getByText('The previous settings are back.')).toBeVisible()
   await expect(name).toHaveValue(before)
+  await page.unroute('**/local/state*')
 
   await page.getByRole('button', { name: 'System health' }).click()
   await expect(page.getByRole('heading', { name: 'Recent errors' })).toBeVisible()

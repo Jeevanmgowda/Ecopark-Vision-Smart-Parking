@@ -511,6 +511,9 @@ export function Settings({
 }) {
   const [page, tab] = useState<string>("General");
   const [form, again] = useState(0);
+  // After an undo, `config` is still the undone version until the next refresh.
+  const [restored, restore] = useState<Config & { minutes: number }>();
+  const shown = restored ?? { ...config, minutes };
   const [msg, set] = useState("");
   const [busy, lock] = useState(false);
   const change = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -526,10 +529,12 @@ export function Settings({
     lock(true);
     try {
       await api("settings", payload);
+      restore(undefined);
       const before = { ...config, minutes };
       toast("Changes saved.", false, async () => {
         try {
           await api("settings", before);
+          restore(before);
           again((n) => n + 1);
           toast("The previous settings are back.");
         } catch (e) {
@@ -552,6 +557,7 @@ export function Settings({
             aria-current={x === page ? "true" : undefined}
             onClick={() => {
               tab(x);
+              restore(undefined);
               set("");
             }}
           >
@@ -599,7 +605,7 @@ export function Settings({
                   name="name"
                   required
                   maxLength={60}
-                  defaultValue={config.name}
+                  defaultValue={shown.name}
                 />
                 <small>Shown on the home page and the entrance display.</small>
               </label>
@@ -611,7 +617,7 @@ export function Settings({
                     <input
                       type="checkbox"
                       name="accepting"
-                      defaultChecked={config.accepting}
+                      defaultChecked={shown.accepting}
                     />
                     Accept new reservations
                   </label>
@@ -619,7 +625,7 @@ export function Settings({
                     <input
                       type="checkbox"
                       name="guests"
-                      defaultChecked={config.guests}
+                      defaultChecked={shown.guests}
                     />
                     Let guests reserve without an account
                   </label>
@@ -628,7 +634,7 @@ export function Settings({
                   name="minutes"
                   label="Hold time"
                   unit="minutes"
-                  defaultValue={minutes}
+                  defaultValue={shown.minutes}
                   min={1}
                   max={120}
                   note="How long a space stays reserved before check-in."
@@ -637,7 +643,7 @@ export function Settings({
                   name="demoMinutes"
                   label="Hold time in the demo lot"
                   unit="minutes"
-                  defaultValue={config.demoMinutes}
+                  defaultValue={shown.demoMinutes}
                   min={1}
                   max={30}
                 />
@@ -645,7 +651,7 @@ export function Settings({
                   name="rotation"
                   label="Entrance code lifetime"
                   unit="seconds"
-                  defaultValue={config.rotation}
+                  defaultValue={shown.rotation}
                   min={15}
                   max={180}
                   note="Existing passes keep their original deadlines."
@@ -658,7 +664,7 @@ export function Settings({
                   name="lowSpaces"
                   label="Warn when this few spaces are left"
                   unit="spaces"
-                  defaultValue={config.lowSpaces}
+                  defaultValue={shown.lowSpaces}
                   min={0}
                   max={300}
                 />
@@ -666,7 +672,7 @@ export function Settings({
                   name="noShow"
                   label="Flag a check-in that has not parked after"
                   unit="minutes"
-                  defaultValue={config.noShow}
+                  defaultValue={shown.noShow}
                   min={1}
                   max={60}
                 />
@@ -674,7 +680,7 @@ export function Settings({
                   name="staleSeconds"
                   label="Pause directions without a camera update after"
                   unit="seconds"
-                  defaultValue={config.staleSeconds}
+                  defaultValue={shown.staleSeconds}
                   min={2}
                   max={30}
                 />
