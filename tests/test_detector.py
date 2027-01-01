@@ -180,3 +180,5 @@ def test_web_app_skips_general_models_on_bays_with_their_own():
         one = engine(Path(d) / "c.db", True, "hog_svm")
         one._tick()
         assert one.state["method"] == "hog_svm" and ("predict_svm", n, False) in one.sizes
+        for e in (full, lean, one):
+            e.store.close()  # Windows cannot delete an open database
