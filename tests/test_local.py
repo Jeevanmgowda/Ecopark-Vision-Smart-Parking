@@ -29,6 +29,35 @@ def test_priority():
         store.act("live", "one", "check", "", 903, [], 15, valid_code=True)
 
 
+def test_overtaken_webcam_picture_is_ignored(monkeypatch, tmp_path):
+    import cv2
+    import numpy as np
+
+    monkeypatch.setattr(local, "DATA", tmp_path)
+    jpeg = cv2.imencode(".jpg", np.zeros((90, 160, 3), np.uint8))[1].tobytes()
+    with TestClient(local.app, client=("127.0.0.1", 51000), headers={"X-Eco": "1"}) as c:
+        password = (tmp_path / "local-admin.txt").read_text()
+        assert c.post(
+            "/local/action", json=dict(action="login", email="admin", password=password)
+        ).is_success
+
+        def send(taken):
+            return c.post(
+                "/local/webcam",
+                files={"picture": ("a.jpg", jpeg, "image/jpeg")},
+                data={"taken": taken},
+            )
+
+        kept = []
+        for taken in (20, 10, 30):
+            assert send(taken).is_success
+            kept.append(local.site.picture[2])
+        assert kept == [20, 20, 30]
+        assert send("nan").status_code == 422
+        local.site.picture = (local.site.picture[0] - 6, *local.site.picture[1:])
+        assert send(10).is_success and local.site.picture[2] == 10
+
+
 def test_local_service(monkeypatch, tmp_path):
     monkeypatch.setattr(local, "DATA", tmp_path)
     with TestClient(

@@ -476,7 +476,7 @@ class Engine:
             decision = cutoff if method == "ensemble" else 0.5
             raw_pred = [int(v > decision) for v in p_active]
             src = self.src
-            self.debouncer.confirm = 1 if src is None else max(1, round(self.cfg["detector"].get("confirm_seconds", 0) * src.fps))
+            self.debouncer.confirm = 1 if src is None else max(1, round(self.cfg["detector"].get("confirm_seconds", 0) * getattr(src, "rate", src.fps)))
             if not view_ok and self.prev_shown is not None and len(self.prev_shown) == n:
                 shown = list(self.prev_shown)  # the bays no longer fit the picture: hold the last trusted reading
             else:

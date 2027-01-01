@@ -76,9 +76,10 @@ class VideoSource:
 
 
 class BrowserSource:
-    """Pictures sent by a signed-in browser. `newest(after)` returns (stamp, jpeg) or None."""
+    """Pictures sent by a signed-in browser. `newest(after)` returns (stamp, jpeg, ...) or None."""
     kind = "browser"
-    fps = 8
+    fps = 8  # how often to look for a new picture
+    rate = 3  # pictures a second the browser sends at best; slower links confirm a change later
     MAX_AGE = 5  # seconds; an older picture says nothing about the bays now
 
     def __init__(self, newest):
