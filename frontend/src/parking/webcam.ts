@@ -10,6 +10,7 @@ let run = 0;
 const listeners = new Set<() => void>();
 const RESUME = "eco-webcam";
 const EVERY = 300; // ms between pictures, if the connection keeps up
+const LANES = 3; // pictures on their way at once, so distance to the server does not set the pace
 const WIDTH = 960;
 
 function tell(next: State) {
@@ -74,6 +75,7 @@ export async function startWebcam() {
     const scale = Math.min(1, WIDTH / video.videoWidth);
     canvas.width = Math.round(video.videoWidth * scale);
     canvas.height = Math.round(video.videoHeight * scale);
+    const taken = Date.now() / 1000;
     canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height);
     const jpeg = await new Promise<Blob | null>((done) =>
       canvas.toBlob(done, "image/jpeg", 0.8),
@@ -81,6 +83,7 @@ export async function startWebcam() {
     if (!jpeg) throw Error("The camera gave no picture.");
     const form = new FormData();
     form.set("picture", jpeg, "picture.jpg");
+    form.set("taken", String(taken)); // replies can overtake each other; the server keeps the newest
     return (await api("webcam", form)).used as boolean;
   }
   try {
@@ -96,20 +99,27 @@ export async function startWebcam() {
   void (async () => {
     let failed = 0,
       wanted = performance.now();
-    while (turn === run) {
-      const began = performance.now();
+    const flying = new Set<Promise<void>>();
+    async function one() {
       try {
         const used = await send();
         if (turn !== run) return;
         failed = 0;
         if (used) wanted = performance.now();
         else if (performance.now() - wanted > 15000)
-          return stopWebcam("The camera stopped because another source was connected.");
+          stopWebcam("The camera stopped because another source was connected.");
       } catch (e) {
         if (turn !== run) return;
         // One lost picture is normal on a phone connection; a run of them is not.
-        if (++failed >= 5) return stopWebcam((e as Error).message);
+        if (++failed >= 5) stopWebcam((e as Error).message);
       }
+    }
+    while (turn === run) {
+      const began = performance.now();
+      const picture = one().finally(() => flying.delete(picture));
+      flying.add(picture);
+      // After a failure, go back to one at a time.
+      if (failed || flying.size >= LANES) await Promise.race(flying);
       await new Promise((r) =>
         setTimeout(r, failed ? 1000 : Math.max(0, EVERY - performance.now() + began)),
       );

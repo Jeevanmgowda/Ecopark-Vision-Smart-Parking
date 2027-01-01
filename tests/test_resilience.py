@@ -367,6 +367,15 @@ def test_browser_webcam(pg):
             time.sleep(0.05)
         assert r.status_code == 200
 
+        # A picture that a newer one overtook is ignored, until nothing newer has come for a while.
+        def stored(value, taken):
+            assert c.post("/local/webcam", files=picture(value), data={"taken": taken}).json() == {"used": True}
+            return a.site.db.execute("SELECT taken FROM browser_picture").fetchone()["taken"]
+
+        assert [stored(90, 20), stored(200, 10), stored(90, 30)] == [20, 20, 30]
+        a.site.db.execute("UPDATE browser_picture SET stamp=stamp-6")
+        assert stored(200, 10) == 10
+
         # Neon empties unlogged tables when it restarts: the admin page must still open.
         a.site.db.execute("DELETE FROM browser_picture")
         a.site.db.execute("DELETE FROM latest_frame")

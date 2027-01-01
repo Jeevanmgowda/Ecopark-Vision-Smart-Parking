@@ -22,11 +22,12 @@ import cv2
 import joblib
 import numpy as np
 import psycopg
-from fastapi import FastAPI, HTTPException, Query, Request, Response, UploadFile
+from fastapi import FastAPI, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from ecopark import load_config, path
+from ecopark.camera import BrowserSource
 from ecopark.emissions import EmissionsModel
 from ecopark.engine import Engine
 from ecopark.layout import centroid
@@ -1186,7 +1187,7 @@ def upload(request: Request, video: UploadFile):
 
 
 @app.post("/local/webcam")
-def webcam(request: Request, picture: UploadFile):
+def webcam(request: Request, picture: UploadFile, taken: float = Form(0, ge=0, allow_inf_nan=False)):
     """The newest picture from the administrator's own camera, sent by their browser."""
     require(site.flags["webcam"], "The webcam is switched off for now.", 403)
     with lock:
@@ -1201,9 +1202,13 @@ def webcam(request: Request, picture: UploadFile):
     require(image is not None and max(image.shape) <= 1920, "Cannot read the picture.", 400)
     if site.shared:
         with lock:
-            used = site.shared.push(jpeg)
+            used = site.shared.push(jpeg, taken)
     else:
-        site.picture = (time.time(), jpeg)
+        with lock:
+            now, old = time.time(), site.picture
+            # Same rule as Shared.push: ignore a picture that a newer one overtook.
+            if not old or taken >= old[2] or now - old[0] > BrowserSource.MAX_AGE:
+                site.picture = (now, jpeg, taken)
         used = bool(site.engine) and site.engine.source["kind"] == "browser"
     return {"used": used}  # false once another source is connected, so the browser can stop
 

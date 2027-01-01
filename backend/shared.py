@@ -61,6 +61,7 @@ class Shared:
                 jpeg bytea, raw bytea, cursor_data bytea);
             CREATE UNLOGGED TABLE IF NOT EXISTS browser_picture (
                 id int PRIMARY KEY, stamp float8, jpeg bytea);
+            ALTER TABLE browser_picture ADD COLUMN IF NOT EXISTS taken float8 DEFAULT 0;
             CREATE TABLE IF NOT EXISTS camera_uploads (name text PRIMARY KEY, content bytea);
             CREATE TABLE IF NOT EXISTS camera_layouts (name text PRIMARY KEY, layout text);
         """)
@@ -152,11 +153,13 @@ class Shared:
         self.close()
         self.detector, self.version = engine, version
 
-    def push(self, jpeg):
+    def push(self, jpeg, taken):
+        # Pictures can overtake each other. After a pause any picture counts: another device's clock may differ.
         self.db.execute(
-            """INSERT INTO browser_picture VALUES(1,?,?) ON CONFLICT(id)
-            DO UPDATE SET stamp=excluded.stamp,jpeg=excluded.jpeg""",
-            (time.time(), jpeg),
+            """INSERT INTO browser_picture(id,stamp,jpeg,taken) VALUES(1,?,?,?) ON CONFLICT(id)
+            DO UPDATE SET stamp=excluded.stamp,jpeg=excluded.jpeg,taken=excluded.taken
+            WHERE excluded.taken>=browser_picture.taken OR excluded.stamp-browser_picture.stamp>?""",
+            (time.time(), jpeg, taken, BrowserSource.MAX_AGE),
         )
         row = self.db.execute("SELECT spec FROM camera_control WHERE id=1").fetchone()
         return bool(row["spec"]) and json.loads(row["spec"])["kind"] == "browser"

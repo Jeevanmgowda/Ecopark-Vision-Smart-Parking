@@ -182,3 +182,32 @@ def test_web_app_skips_general_models_on_bays_with_their_own():
         assert one.state["method"] == "hog_svm" and ("predict_svm", n, False) in one.sizes
         for e in (full, lean, one):
             e.store.close()  # Windows cannot delete an open database
+
+
+def test_browser_camera_changes_a_bay_on_the_second_picture(tmp_path):
+    """Browsers send about 3 pictures a second at best: waiting for 4 took seconds on a slow link."""
+    import time
+
+    import cv2
+    import numpy as np
+
+    from ecopark import load_config
+    from ecopark.camera import BrowserSource
+    from ecopark.engine import Engine
+    from ecopark.storage import Store
+
+    shot = [0.0, cv2.imencode(".jpg", np.zeros((90, 160, 3), np.uint8))[1].tobytes()]
+    e = Engine(cfg=load_config(), store=Store(str(tmp_path / "a.db")))
+    e.src = BrowserSource(lambda after: shot if shot[0] > after else None)
+    e.source = {"kind": "browser", "name": "", "key": "browser"}
+    e.slots = [{"id": "A1", "poly": [[5, 5], [50, 5], [50, 80], [5, 80]]}]
+    seen = []
+    shot[0] = time.time()
+    e.src.read()  # opens the source
+    for p in (0.1, 0.9, 0.1, 0.9, 0.9, 0.9):
+        shot[0] += 0.001
+        e.classify = lambda frame, slots, p=p: {"ensemble": np.array([p])}
+        e._tick()
+        seen.append(e.state["slots"][0]["occupied"])
+    e.store.close()
+    assert seen == [0, 0, 0, 0, 1, 1]  # one picture, such as a passing hand, changes nothing

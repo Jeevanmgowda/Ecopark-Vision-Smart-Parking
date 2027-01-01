@@ -236,6 +236,15 @@ test('the admin connects the webcam of this device, and it stops when disconnect
     const before = sent
     await expect.poll(() => sent, { timeout: 10_000 }).toBeGreaterThan(before + 3)
     await expect(page.getByText('This tab is not sending a picture')).toBeHidden()
+    // A distant server must not set the pace: one at a time would manage 4 in this time.
+    await page.route('**/local/webcam', async r => {
+      await new Promise(done => setTimeout(done, 900))
+      await r.continue().catch(() => undefined)
+    })
+    const slow = sent
+    await page.waitForTimeout(4000)
+    expect(sent - slow).toBeGreaterThan(7)
+    await page.unroute('**/local/webcam')
     // It keeps running on the other admin pages.
     await page.goto('/admin?lot=live#Overview')
     const there = sent
