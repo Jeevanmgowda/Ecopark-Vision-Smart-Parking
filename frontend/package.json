@@ -12,7 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist": "^6.0.1",
     "@fontsource-variable/overpass": "^5.3.1",
     "@supabase/supabase-js": "^2.121.0",
     "jsqr": "^1.4.0",
