@@ -18,6 +18,8 @@ For still images, choose **PKLot photos** in Camera. See [deployment notes](docs
 
 **[Start the local prototype](docs/LOCAL.md)** · Run `Start-EcoPark.cmd` on Windows. For a fresh install use `Start-EcoPark.cmd -Build`. Open [Driver](http://127.0.0.1:8077/driver), [Admin](http://127.0.0.1:8077/admin) and [Entrance](http://127.0.0.1:8077/display). The local system uses SQLite, trained camera models and a shared simulator. It works without Supabase credentials.
 
+**[Open day guide](docs/OPEN_DAY.md)** · Exhibit the project with a USB camera, a model car park and toy cars.
+
 **[Use Neon PostgreSQL](docs/POSTGRES.md)** · Configure the direct server URL in `backend/.env` and run `Start-Postgres.cmd` for all four dashboards on port 8078. The offline demo remains separate on 8077.
 
 [Security review and hosting checklist](docs/SECURITY-REVIEW.md) · Read the network camera policy and display sign-in requirements before enabling network access.
